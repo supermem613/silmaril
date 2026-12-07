@@ -16,6 +16,6 @@ targets:
     section: { heading: "Commands" }
     match: table_row
 
-  - file: docs/schema.md
+  - file: docs/SCHEMA.md
     section: whole_file
     match: word

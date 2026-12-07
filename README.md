@@ -24,59 +24,17 @@ node dist/cli.js publish talk.md --out talk.html
 
 The `#` heading is the output title. Each `##` heading starts a slide or a document section. If the title is omitted, Silmaril uses the Markdown filename. A presentation opens on the whole board; a document opens as a continuous scroll. Both work offline and contain their scripts, styles, local images, and Mermaid diagrams.
 
-## Choose the output type
+## Authoring
 
-Without an output directive, Silmaril produces a presentation. Add a document-wide directive to produce a continuous scrolling document instead:
+Without an output directive, Silmaril produces a presentation. Add `:::silmaril document` (closed with `:::`) in the title preamble to produce a continuous scrolling document instead, or use `:::silmaril presentation` to select a presentation explicitly.
 
-```markdown
-# Architecture review
+Silmaril supports:
 
-:::silmaril document
-:::
+- **Structure**: `#` title, optional plain-text subtitle paragraph, and `##` slides or document sections.
+- **Directives**: `:::silmaril`, `:::section`, `:::footer left` / `:::footer right`, and `:::columns` (with top-level `---` column dividers).
+- **Markdown**: paragraphs, sub-headings (`###`–`######`), blockquotes (`>`), lists, tables, horizontal rules, syntax-highlighted code, Mermaid diagrams, strong emphasis (amber with WCAG AA contrast across dark and light modes), italic emphasis, `==highlight==`, `~~strikethrough~~`, inline code, external/internal links, and embedded local or remote images.
 
-## Context
-
-Natural-height document content.
-```
-
-Use `:::silmaril presentation` for an explicit presentation, or omit the directive to keep the existing presentation default. The directive belongs in the title preamble before the first `##` heading. It is mutually exclusive and must contain no other text.
-
-The first paragraph directly below the `#` title is an optional plain-text subtitle. Physical line breaks inside that paragraph become multiline subtitle lines on the board overview, not on individual slides.
-
-Slide content supports inline highlight with `==text==` and strikethrough with `~~text~~`.
-
-To make a centered section slide, add a `:::section` block below the slide heading:
-
-```markdown
-## Architecture
-:::section
-Paths, storage, and recovery
-:::
-```
-
-Leave the block empty for a title-only section slide:
-
-```markdown
-## Architecture
-:::section
-:::
-```
-
-The section subtitle is plain text. It supports line breaks but not Markdown formatting.
-
-Deck-wide footers can appear in the title preamble:
-
-```markdown
-:::footer left
-![Logo](./logo.png) Acme Engineering
-:::
-
-:::footer right
-Internal · 2026
-:::
-```
-
-Each footer side is optional and accepts one inline-Markdown line. In presentation output, it stays fixed in the bottom-left or bottom-right viewport corner. In document output, it appears once at the end of the document in normal flow. See [the authoring guide](docs/authoring.md) for the complete footer contract.
+See [docs/AUTHORING.md](docs/AUTHORING.md) for the canonical authoring specification, exact directive rules, and intentionally disabled Markdown features.
 
 ## Present
 
@@ -90,8 +48,6 @@ Document output does not run slide navigation or fit fixed cards. Its `##` secti
 
 Run `silmaril serve talk.md` to open the deck in a local server with live reload. Edit the Markdown in your own editor and the browser reloads on save, so the Markdown file stays the source of truth. Rendering is full fidelity, including Mermaid.
 
-Strong emphasis uses the same amber treatment across dark and light modes with WCAG AA contrast.
-
 ## Commands
 
 | Command | Purpose |
@@ -104,7 +60,7 @@ Strong emphasis uses the same amber treatment across dark and light modes with W
 
 `publish` accepts `--out <file>` and `--open`. Without `--out`, the HTML is written to the system temp directory. `serve` accepts `--port <port>` (default 5173) and `--open`.
 
-See [the authoring guide](docs/authoring.md) for supported Markdown and [the schema guide](docs/schema.md) for command output. The authoring guide also documents `:::columns` blocks for side-by-side authoring.
+See [docs/AUTHORING.md](docs/AUTHORING.md) for the complete authoring specification and [docs/SCHEMA.md](docs/SCHEMA.md) for command output.
 
 ## Use as a library
 

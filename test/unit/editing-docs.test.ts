@@ -1,15 +1,56 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { strict as assert } from 'node:assert';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
+const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
 const readDoc = (relativePath: string) => readFileSync(new URL(relativePath, import.meta.url), 'utf8');
+
+function collectMarkdownFiles(directory: string): string[] {
+  const results: string[] = [];
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const fullPath = join(directory, entry.name);
+    if (entry.isDirectory()) {
+      results.push(...collectMarkdownFiles(fullPath));
+    } else if (entry.name.toLowerCase().endsWith('.md')) {
+      results.push(fullPath);
+    }
+  }
+  return results;
+}
+
+test('all documentation files use UPPER-CASE with hyphens and lowercase .md', () => {
+  const docFiles = [
+    ...readdirSync(repoRoot)
+      .filter((name) => name.toLowerCase().endsWith('.md'))
+      .map((name) => join(repoRoot, name)),
+    ...collectMarkdownFiles(join(repoRoot, 'docs')),
+    ...readdirSync(join(repoRoot, 'obsidian'))
+      .filter((name) => name.toLowerCase().endsWith('.md'))
+      .map((name) => join(repoRoot, 'obsidian', name)),
+    ...collectMarkdownFiles(join(repoRoot, 'obsidian', 'docs')),
+    join(repoRoot, 'assets', 'vendor', 'README.md'),
+    join(repoRoot, 'fixtures', 'README.md'),
+  ];
+
+  assert.ok(docFiles.length >= 9, 'expected to verify repository documentation files');
+  for (const filePath of docFiles) {
+    const fileName = filePath.split(/[\\/]/).pop() ?? '';
+    assert.match(
+      fileName,
+      /^[A-Z0-9]+(?:-[A-Z0-9]+)*\.md$/,
+      `expected doc filename to use UPPER-CASE with hyphens and lowercase .md: ${filePath}`,
+    );
+  }
+});
 
 test('documentation covers the serve, live reload, version, and emphasis workflow', () => {
   const readme = readDoc('../../README.md');
-  const authoring = readDoc('../../docs/authoring.md');
+  const authoring = readDoc('../../docs/AUTHORING.md');
   const docs = [
     ['README.md', readme],
-    ['docs/authoring.md', authoring],
+    ['docs/AUTHORING.md', authoring],
   ] as const;
 
   assert.match(readme, /\| `silmaril publish <input>` \|/i, "README should document silmaril publish in the command table");
@@ -28,12 +69,12 @@ test('documentation covers the serve, live reload, version, and emphasis workflo
 
 test('documentation covers the output directive and presentation default', () => {
   const readme = readDoc('../../README.md');
-  const authoring = readDoc('../../docs/authoring.md');
-  const schema = readDoc('../../docs/schema.md');
+  const authoring = readDoc('../../docs/AUTHORING.md');
+  const schema = readDoc('../../docs/SCHEMA.md');
 
   for (const [name, content] of [
     ['README.md', readme],
-    ['docs/authoring.md', authoring],
+    ['docs/AUTHORING.md', authoring],
   ] as const) {
     assert.match(content, /:::silmaril document/, `${name} should document the document directive`);
     assert.match(content, /:::silmaril presentation/, `${name} should document the explicit presentation directive`);
@@ -42,4 +83,28 @@ test('documentation covers the output directive and presentation default', () =>
 
   assert.match(schema, /"type": "presentation"/, 'schema should document the publish output type');
   assert.match(schema, /`type` is `"presentation"`/, 'schema should explain presentation and document types');
+});
+
+test('AUTHORING.md documents the canonical authoring feature set and disabled constructs', () => {
+  const authoring = readDoc('../../docs/AUTHORING.md');
+
+  for (const pattern of [
+    /Blockquotes/i,
+    /`> Quote`/,
+    /`###` through `######`/,
+    /:::silmaril document/,
+    /:::section/,
+    /:::footer left/,
+    /:::columns/,
+    /==text==/,
+    /~~text~~/,
+    /`!\[alt\]\(path\)`/,
+    /`!\[\[image\.png\]\]`/,
+    /Internal slide\/section links/i,
+    /Not supported by design/i,
+    /Raw HTML/i,
+    /YAML frontmatter/i,
+  ]) {
+    assert.match(authoring, pattern, `docs/AUTHORING.md should document ${pattern}`);
+  }
 });
