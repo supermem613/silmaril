@@ -69,6 +69,18 @@ export const engineeringDocumentCss = `
     color: var(--muted);
   }
 
+  .engineering-document__section h2,
+  .engineering-document__section h3,
+  .engineering-document__section h4,
+  .engineering-document__section h5,
+  .engineering-document__section h6 {
+    font-family: "Segoe UI Variable Display", "Aptos Display", "Segoe UI", sans-serif;
+    font-weight: 650;
+    letter-spacing: -0.02em;
+    line-height: 1.2;
+    color: var(--text);
+  }
+
   .engineering-document__section h2 {
     margin: 1.25rem 0 0.75rem;
     font-size: 2rem;
@@ -82,6 +94,12 @@ export const engineeringDocumentCss = `
   .engineering-document__section h4 {
     margin: 1rem 0 0.25rem;
     font-size: 1.1rem;
+  }
+
+  .engineering-document__section h5,
+  .engineering-document__section h6 {
+    margin: 0.9rem 0 0.25rem;
+    font-size: 1rem;
   }
 
   .engineering-document__footer {
@@ -141,6 +159,8 @@ export const engineeringDocumentCss = `
     margin: 0.75rem 0;
     table-layout: auto;
     border-collapse: collapse;
+    overflow: hidden;
+    border-radius: 0.75rem;
   }
 
   .engineering-document__section th,
@@ -154,6 +174,27 @@ export const engineeringDocumentCss = `
   .engineering-document__section th {
     background: rgba(103, 211, 194, 0.14);
     color: var(--accent-strong);
+  }
+
+  .engineering-document__section blockquote {
+    margin: 0.75rem 0;
+  }
+
+  .engineering-document__section blockquote blockquote {
+    margin: 0.6rem 0 0;
+  }
+
+  .engineering-document__section pre {
+    margin: 0.75rem 0;
+  }
+
+  .engineering-document__section hr {
+    margin: 1.25rem 0;
+  }
+
+  .engineering-document__section img {
+    display: block;
+    margin: 0.75rem 0;
   }
 
   .engineering-document__signature {
@@ -199,7 +240,15 @@ export const engineeringDocumentCss = `
       min-height: 0;
     }
 
-    .engineering-document__section.engineering-card {
+    .engineering-document__section h2,
+    .engineering-document__section h3 {
+      break-after: avoid;
+    }
+
+    .engineering-document__section blockquote,
+    .engineering-document__section pre,
+    .engineering-document__section table,
+    .engineering-document__section img {
       break-inside: avoid;
     }
 

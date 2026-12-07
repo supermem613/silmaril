@@ -37,7 +37,16 @@ test('renderDeck returns html and slideCount for a multi-slide deck', async () =
 });
 
 test('renderDeck renders a scrolling document without presentation steps', async () => {
-  const fixture = '# Architecture review\n\n:::silmaril document\n:::\n\n## Context\n\nNatural-height body.';
+  const fixture = [
+    '# Architecture review',
+    '',
+    ':::silmaril document',
+    ':::',
+    '',
+    '## Context',
+    '',
+    '> Natural-height quote with ==key== and [docs](https://example.com).',
+  ].join('\n');
   const result = await renderDeck(fixture, 'document.md');
 
   assert.equal(result.slideCount, 1);
@@ -46,6 +55,36 @@ test('renderDeck renders a scrolling document without presentation steps', async
   assert.ok(!result.html.includes('<div id="impress"'));
   assert.ok(result.html.includes('scrollIntoView'));
   assert.ok(result.html.includes('silmaril-preview-restore'));
+  assert.match(result.html, /<blockquote>[\s\S]*<mark>key<\/mark>[\s\S]*<a href="https:\/\/example\.com"/);
+  assert.match(result.html, /\.engineering-card__content\s+blockquote[\s\S]*?border-left:\s*3px solid var\(--accent\)/i);
+  assert.match(result.html, /\.engineering-card__content\s+mark[\s\S]*?background:\s*#F4D35E/i);
+  assert.match(result.html, /\.engineering-card__content\s+a[\s\S]*?color:\s*var\(--accent\)/i);
+});
+
+test('renderDeck renders document preamble Markdown and hides YAML frontmatter', async () => {
+  const fixture = [
+    '---',
+    'tags: [cutover]',
+    '---',
+    '# Production Cutover',
+    'Dec 2026',
+    '',
+    ':::silmaril document',
+    ':::',
+    '',
+    '> TL;DR: Cutover runs in two stages.',
+    '',
+    '## Context',
+    '',
+    'Details.',
+  ].join('\n');
+  const result = await renderDeck(fixture, 'cutover.md');
+
+  assert.equal(result.slideCount, 1);
+  assert.match(result.html, /<p class="engineering-board-subtitle">Dec 2026<\/p>/);
+  assert.match(result.html, /engineering-document__intro[\s\S]*<blockquote>[\s\S]*TL;DR: Cutover runs in two stages\./);
+  assert.ok(result.html.indexOf('TL;DR: Cutover runs in two stages.') < result.html.indexOf('<h2>Context</h2>'));
+  assert.doesNotMatch(result.html, /tags: \[cutover\]/);
 });
 
 test('renderDeck downloads and embeds remote images for the preview', async (t) => {

@@ -16,6 +16,7 @@ export interface DocumentSection {
 export interface DocumentOptions {
   readonly documentTitle: string;
   readonly documentSubtitle?: string;
+  readonly documentIntro?: string;
   readonly documentFooter?: {
     readonly left?: string;
     readonly right?: string;
@@ -85,6 +86,14 @@ export function buildDocument(
     })
     .join("\n");
 
+  const introMarkup = options.documentIntro
+    ? `
+        <section class="engineering-document__section engineering-document__intro" data-theme="dark">
+          <div class="engineering-card__content" data-slide-content>${options.documentIntro}</div>
+        </section>`
+    : "";
+  const sectionsContent = [introMarkup, sectionMarkup].filter(Boolean).join("\n");
+
   const footerMarkup = buildFooterMarkup(options.documentFooter);
   const liveReloadBlock = options.liveReload ? engineeringLiveReloadScript : "";
 
@@ -108,7 +117,7 @@ ${buildSignature(options.version, options.repositoryUrl)}
         <p class="engineering-board-subtitle">${escapeSubtitle(options.documentSubtitle)}</p>` : ""}
       </header>
       <div class="engineering-document__sections">
-${sectionMarkup}
+${sectionsContent}
       </div>
 ${footerMarkup}
     </main>

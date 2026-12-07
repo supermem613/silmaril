@@ -30,7 +30,7 @@ Without an output directive, Silmaril produces a presentation. Add `:::silmaril 
 
 Silmaril supports:
 
-- **Structure**: `#` title, optional plain-text subtitle paragraph, and `##` slides or document sections.
+- **Structure**: `#` title, optional plain-text subtitle directly after `#`, optional document intro Markdown before the first `##` (`document` mode), and `##` slides or document sections.
 - **Directives**: `:::silmaril`, `:::section`, `:::footer left` / `:::footer right`, and `:::columns` (with top-level `---` column dividers).
 - **Markdown**: paragraphs, sub-headings (`###`–`######`), blockquotes (`>`), lists, tables, horizontal rules, syntax-highlighted code, Mermaid diagrams, strong emphasis (amber with WCAG AA contrast across dark and light modes), italic emphasis, `==highlight==`, `~~strikethrough~~`, inline code, external/internal links, and embedded local or remote images.
 

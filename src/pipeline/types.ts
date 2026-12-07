@@ -12,6 +12,7 @@ export interface BoardIR {
   title: string;
   type: "presentation" | "document";
   subtitle?: string;
+  intro?: string;
   footer?: {
     left?: string;
     right?: string;

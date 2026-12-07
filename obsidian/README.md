@@ -36,7 +36,8 @@ copies `main.js`, `manifest.json`, and `styles.css` into the vault's
 Open a Markdown file that uses one optional `#` title and ordered `##` headings.
 Without a directive, the preview is a presentation. Add `:::silmaril document`
 and close it with `:::` in the title preamble to preview a continuous scrolling
-document. Run **Open Silmaril preview** from the command palette or use the
+document (in document mode, Markdown after the title and any immediate subtitle
+renders above the first `##` heading, and leading YAML frontmatter is ignored). Run **Open Silmaril preview** from the command palette or use the
 presentation ribbon icon. The preview follows the most recently active Markdown
 editor and updates after the file saves.
 In presentation mode, moving the editor cursor onto a slide navigates the preview

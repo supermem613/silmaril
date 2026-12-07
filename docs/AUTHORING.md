@@ -30,15 +30,16 @@ flowchart LR
 | Category | Feature | Syntax | Notes |
 | --- | --- | --- | --- |
 | Structure | Deck / document title | `# Title` | Optional; defaults to filename; plain text (HTML-escaped). |
-| Structure | Deck / document subtitle | First paragraph after `#` | Optional; plain text; preserves line breaks; shown on overview / document header. |
-| Structure | Slide / section | `## Heading` | Required unit of content; generates stable slug IDs (`-2`, `-3` on duplicates). |
+| Structure | Deck / document subtitle | First plain-text paragraph directly after `#` | Optional; plain text; preserves line breaks; only blank lines allowed between `#` and subtitle. |
+| Structure | Document intro | Markdown before first `##` (`document` mode) | Optional; renders everything after title/subtitle (minus directives and leading YAML frontmatter) above the first `##` section. |
+| Structure | Slide / section | `## Heading` | Unit of content; generates stable slug IDs (`-2`, `-3` on duplicates); optional in `document` mode when intro content is present. |
 | Directive | Output mode | `:::silmaril document` / `:::silmaril presentation` | Preamble only; empty body; defaults to `presentation` when omitted. |
 | Directive | Section slide | `:::section` ... `:::` | Entire body under `##`; optional plain-text subtitle; centered layout. |
 | Directive | Deck footer | `:::footer left` / `:::footer right` | Preamble only (after `#`); one inline-Markdown line per side. |
-| Directive | Side-by-side columns | `:::columns` ... `---` ... `:::` | Inside slide/section bodies; equal-width columns; recursive Markdown. |
+| Directive | Side-by-side columns | `:::columns` ... `---` ... `:::` | Inside slide/section/intro bodies; equal-width columns; recursive Markdown. |
 | Block | Paragraphs & line breaks | Blank line; trailing `\` or two spaces | Standard CommonMark paragraphs and `<br>` hard breaks. |
 | Block | Sub-headings | `###` through `######` | Headings inside slide/section bodies. |
-| Block | Blockquotes | `> Quote`, `>> Nested` | Multi-paragraph and nested quotes supported; styled with accent border in presentation cards. |
+| Block | Blockquotes | `> Quote`, `>> Nested` | Multi-paragraph and nested quotes supported; styled with accent border in both presentation cards and document sections. |
 | Block | Lists | `-`, `*`, `+`, `1.` | Unordered, ordered, and nested lists. |
 | Block | Tables | GFM pipe tables | Header row plus optional `:---`, `:---:`, `---:` column alignment. |
 | Block | Horizontal rule | `---`, `***`, `___` | Thematic break outside `:::columns` (inside `:::columns`, `---` splits columns). |
@@ -68,18 +69,69 @@ flowchart LR
 
 ### Subtitle
 
-- The first paragraph directly below the `#` title (before the first `##` heading) is an optional subtitle. Blank lines between the title and subtitle are allowed.
+- A plain-text paragraph immediately below the `#` title (before the first `##` heading) is an optional subtitle. Only blank lines are allowed between `#` and the subtitle paragraph.
 - Physical line breaks inside that paragraph become `<br>` line breaks in the output.
 - The subtitle is plain text: Markdown formatting and HTML are displayed literally.
-- Block constructs do not become subtitles and terminate a subtitle paragraph: blockquotes (`>`), lists (`-`, `+`, `*`), headings (`#`–`######`), code fences (`` ``` ``, `~~~`), 4-space indented code, HTML comments (`<!--`), thematic breaks (`---`, `***`, `___`), and `:::` directives.
-- Later preamble paragraphs are ignored.
-- In presentation mode, the subtitle appears on the board overview below the title in muted text without changing the browser `<title>`, slide count, or focused-slide view. In document mode, it appears in the document header below the title.
+- If a directive (`:::silmaril`, `:::footer`) or Markdown block comes directly after `#`, Silmaril sets no subtitle. Block constructs that do not become subtitles and terminate a subtitle paragraph are: blockquotes (`>`), lists (`-`, `+`, `*`, `1.`), headings (`#`–`######`), code fences (`` ``` ``, `~~~`), 4-space indented code, HTML comments (`<!--`), thematic breaks (`---`, `***`, `___`), pipe tables (`|`), images (`![`), and `:::` directives.
+- In presentation mode, the subtitle appears on the board overview below the title in muted text without changing the browser `<title>`, slide count, or focused-slide view, and later preamble content is ignored. In document mode, the subtitle appears in the document header below the title, and all remaining preamble content renders as Markdown below the header.
+
+### Document intro (preamble content)
+
+In **document mode** (`:::silmaril document`), Silmaril removes `:::silmaril`, `:::footer`, and any leading YAML frontmatter (`--- ... ---`), then renders all remaining content after the title and optional immediate subtitle (and before the first `##` heading) as normal Markdown directly below the document header.
+
+- All standard Markdown constructs work in the document intro: blockquotes (`>`), paragraphs, lists, tables, code blocks, Mermaid diagrams, links, images, and `:::columns`.
+- The document intro does not increment `slideCount` or create a `##` section anchor. Documents without any `##` headings still render their intro content.
+- In **presentation mode**, preamble content after the optional subtitle is ignored.
+
+**Example: immediate subtitle plus `> TL;DR:` intro (with YAML frontmatter)**
+
+```markdown
+---
+tags: [cutover]
+---
+# Production cutover
+Dec 2026
+
+:::silmaril document
+:::
+
+> TL;DR: Traffic shifts in two stages with ==zero downtime==.
+
+This note tracks the cutover plan and rollback checks.
+
+## Stage 1
+
+Drain the legacy cluster.
+```
+
+In this example:
+- Leading YAML frontmatter (`--- ... ---`) is ignored.
+- `Dec 2026` comes directly after `# Production cutover`, so it renders as the document subtitle.
+- `:::silmaril document` is consumed as a directive.
+- The `> TL;DR:` blockquote and paragraph render as normal Markdown above `## Stage 1`.
+
+**Example: directive directly after `#` (no subtitle, rich Markdown lead)**
+
+```markdown
+# Design review
+
+:::silmaril document
+:::
+
+This **design** replaces the legacy router before Q2.
+
+## Context
+
+Current latency exceeds the target budget.
+```
+
+In this example, `:::silmaril document` appears immediately after `# Design review`, so Silmaril sets no plain-text subtitle and renders `This **design** replaces the legacy router before Q2.` as formatted Markdown.
 
 ### Slides and sections (`##`)
 
 - Each `##` heading outside a fenced code block starts a slide (presentation mode) or a natural-height section (document mode).
 - Each heading receives a deterministic slug ID (lowercased, non-alphanumeric runs collapsed to `-`). Repeated titles receive numbered suffixes in source order (`overview`, `overview-2`, `overview-3`).
-- Content before the first `##` heading is preamble only and does not create a slide.
+- In presentation mode, content before the first `##` heading is preamble only and does not create a slide. In document mode, remaining preamble content renders as an untitled intro above the first `##` section.
 
 ---
 
@@ -197,7 +249,7 @@ Inside `##` slide and section bodies, Silmaril uses `markdown-it` (CommonMark + 
 > > Retries must remain idempotent.
 ```
 
-- Presentation cards style blockquotes with a left accent border, muted text, and a tinted background. Document sections render semantic `<blockquote>` elements.
+- Presentation cards and document sections both style blockquotes with a left accent border, muted text, and a tinted background.
 
 ### Lists
 
@@ -279,6 +331,7 @@ Silmaril keeps output self-contained and safe by classifying every link target:
 | Aspect | Presentation (default / `:::silmaril presentation`) | Document (`:::silmaril document`) |
 | --- | --- | --- |
 | Layout | Whole-board overview plus fixed `1000 × 700` slide cards | Continuous natural-height scrolling page |
+| Preamble content | `#` title, optional immediate subtitle, and directives only; later preamble is ignored | `#` title, optional immediate subtitle, directives, plus all remaining Markdown rendered above the first `##` section |
 | Navigation | Arrow keys between overview and focused-slide mode, with quiet edge cues | Normal browser scrolling; `##` headings are stable anchors |
 | Content fitting | Overflowing cards shrink fonts and spacing by one shared factor; unshrinkable overflow scrolls instead of cropping | No fitting or shrinking; sections grow to natural height |
 | Footers | Fixed bottom-left / bottom-right viewport corners | Rendered once at the end of the document in normal flow |
@@ -296,7 +349,7 @@ When a presentation card overflows, Silmaril reduces its heading, body fonts, an
 - **Bare URL autolinking** (`linkify: false`): plain `https://example.com` stays text; wrap URLs in `[label](https://...)` or `<https://...>`.
 - **Smart punctuation** (`typographer: false`): straight quotes, `--`, and `...` remain literal.
 - **Relative and unsafe links**: collapsed to plain text with no `<a>` tag.
-- **YAML frontmatter**: leading `---` blocks are not parsed or stripped as metadata.
+- **YAML frontmatter**: leading `---` blocks are ignored and are not parsed as metadata.
 - **GFM task-list checkboxes**: `- [ ]` and `- [x]` render as regular bullet items with literal `[ ]`/`[x]` text.
 - **Footnotes, math (`$...$`), and definition lists**: not enabled.
 - **Nested `:::columns`**, custom column width ratios, and per-column alignment.

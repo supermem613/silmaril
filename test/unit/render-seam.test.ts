@@ -105,6 +105,59 @@ describe("render export surface", () => {
     assert.doesNotMatch(result.html, /\.engineering-document__footer[\s\S]*position:\s*fixed/);
   });
 
+  it("renders document preamble Markdown after an immediate subtitle through both APIs", async () => {
+    const markdown = [
+      "---",
+      "type: cutover",
+      "tags: [spark]",
+      "---",
+      "# Production Cutover",
+      "Dec 2026",
+      "",
+      ":::silmaril document",
+      ":::",
+      "",
+      "> TL;DR: Migrate workloads with ==zero downtime==.",
+      "",
+      "Summary with **emphasis**.",
+      "",
+      "## Context",
+      "",
+      "Section body.",
+    ].join("\n");
+    const results = [silmaril.render(markdown), await silmaril.renderAsync(markdown)];
+
+    for (const result of results) {
+      assert.equal(result.type, "document");
+      assert.equal(result.slideCount, 1);
+      assert.match(result.html, /<p class="engineering-board-subtitle">Dec 2026<\/p>/);
+      assert.match(
+        result.html,
+        /<section class="engineering-document__section engineering-document__intro" data-theme="dark">[\s\S]*<div class="engineering-card__content" data-slide-content>[\s\S]*<blockquote>[\s\S]*<mark>zero downtime<\/mark>[\s\S]*<strong>emphasis<\/strong>/,
+      );
+      assert.ok(result.html.indexOf("engineering-document__intro") < result.html.indexOf("<h2>Context</h2>"));
+      assert.doesNotMatch(result.html, /type: cutover/);
+      assert.doesNotMatch(result.html, /engineering-document__intro[^>]*data-slide-id/);
+    }
+  });
+
+  it("renders paragraphs after a document directive as Markdown intro instead of a plain-text subtitle", () => {
+    const markdown = [
+      "# Design Doc",
+      "",
+      ":::silmaril document",
+      ":::",
+      "",
+      "Lead **Markdown** paragraph.",
+    ].join("\n");
+    const result = silmaril.render(markdown);
+
+    assert.equal(result.type, "document");
+    assert.equal(result.slideCount, 0);
+    assert.doesNotMatch(result.html, /<p class="engineering-board-subtitle">/);
+    assert.match(result.html, /engineering-document__intro[\s\S]*<p>Lead <strong>Markdown<\/strong> paragraph\.<\/p>/);
+  });
+
   it("preserves presentation output as the default and supports an explicit presentation directive", () => {
     const implicit = silmaril.render("# Deck\n\n## First\n\nBody");
     const explicit = silmaril.render("# Deck\n\n:::silmaril presentation\n:::\n\n## First\n\nBody");

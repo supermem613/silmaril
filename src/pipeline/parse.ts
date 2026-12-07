@@ -2,24 +2,44 @@ import type { BoardIR, SlideIR } from "./types.js";
 
 export function parseBoard(markdown: string, fallbackTitle = "Presentation"): BoardIR {
   const title = parseTitle(markdown) ?? fallbackTitle;
+  const type = parseSilmarilType(markdown);
+  const footer = parseFooter(markdown);
+  const { subtitle, intro } = parsePreamble(markdown, type);
   return {
     id: slugify(title),
     rawMarkdown: markdown,
     title,
-    type: parseSilmarilType(markdown),
-    subtitle: parseSubtitle(markdown),
-    footer: parseFooter(markdown),
+    type,
+    subtitle,
+    ...(intro ? { intro } : {}),
+    footer,
     slides: parseSlides(markdown),
   };
 }
 
+function leadingFrontmatterEnd(lines: readonly string[]): number {
+  if (lines.length < 2) {
+    return 0;
+  }
+  if (!/^---\s*$/.test(lines[0].replace(/^\uFEFF/, ""))) {
+    return 0;
+  }
+  for (let index = 1; index < lines.length; index += 1) {
+    if (/^(?:---|\.\.\.)\s*$/.test(lines[index])) {
+      return index + 1;
+    }
+  }
+  return 0;
+}
+
 function parseSilmarilType(markdown: string): "presentation" | "document" {
   const lines = markdown.split(/\r?\n/);
+  const contentStart = leadingFrontmatterEnd(lines);
   let slideIndex = lines.length;
   let inFence = false;
   let fenceCharacter: string | null = null;
 
-  for (let index = 0; index < lines.length; index += 1) {
+  for (let index = contentStart; index < lines.length; index += 1) {
     const fence = lines[index].trim().match(/^(`{3,}|~{3,})/);
     if (fence) {
       const character = fence[1][0];
@@ -45,7 +65,7 @@ function parseSilmarilType(markdown: string): "presentation" | "document" {
   inFence = false;
   fenceCharacter = null;
 
-  for (let index = 0; index < slideIndex; index += 1) {
+  for (let index = contentStart; index < slideIndex; index += 1) {
     const fence = lines[index].trim().match(/^(`{3,}|~{3,})/);
     if (fence) {
       const character = fence[1][0];
@@ -108,14 +128,40 @@ function parseTitle(markdown: string): string | null {
   return null;
 }
 
-function parseSubtitle(markdown: string): string | undefined {
+function isSubtitleBlockStarter(rawLine: string): boolean {
+  const trimmed = rawLine.trim();
+  return (
+    /^(?:>|[-+*]\s|\d+[.)]\s|#{1,6}\s|```|~~~|<!--|\||!\[)/.test(trimmed)
+    || /^:::\S*/.test(trimmed)
+    || /^ {4}\S/.test(rawLine)
+    || /^(?:[*_-]\s*){3,}$/.test(trimmed)
+  );
+}
+
+function trimBlankLines(lines: readonly string[]): string[] {
+  let start = 0;
+  let end = lines.length;
+  while (start < end && lines[start].trim() === "") {
+    start += 1;
+  }
+  while (end > start && lines[end - 1].trim() === "") {
+    end -= 1;
+  }
+  return lines.slice(start, end);
+}
+
+function parsePreamble(
+  markdown: string,
+  type: "presentation" | "document",
+): { subtitle?: string; intro?: string } {
   const lines = markdown.split(/\r?\n/);
+  const contentStart = leadingFrontmatterEnd(lines);
   let titleIndex = -1;
   let slideIndex = lines.length;
   let inFence = false;
   let fenceCharacter: string | null = null;
 
-  for (let index = 0; index < lines.length; index += 1) {
+  for (let index = contentStart; index < lines.length; index += 1) {
     const fence = lines[index].trim().match(/^(`{3,}|~{3,})/);
     if (fence) {
       const character = fence[1][0];
@@ -131,52 +177,56 @@ function parseSubtitle(markdown: string): string | undefined {
     if (inFence) {
       continue;
     }
-    if (titleIndex === -1 && /^#\s+/.test(lines[index])) {
-      titleIndex = index;
-    } else if (titleIndex !== -1 && /^##\s+/.test(lines[index])) {
+    if (/^##\s+/.test(lines[index])) {
       slideIndex = index;
       break;
     }
-  }
-  if (titleIndex === -1) {
-    return undefined;
+    if (titleIndex === -1 && /^#\s+/.test(lines[index])) {
+      titleIndex = index;
+    }
   }
 
-  const preamble = stripFooterBlocks(lines.slice(titleIndex + 1, slideIndex));
+  if (titleIndex === -1) {
+    if (type !== "document") {
+      return {};
+    }
+    const cleaned = trimBlankLines(stripDirectiveBlocks(lines.slice(contentStart, slideIndex)));
+    return cleaned.length > 0 ? { intro: cleaned.join("\n") } : {};
+  }
+
+  const afterTitle = lines.slice(titleIndex + 1, slideIndex);
   let start = 0;
-  while (start < preamble.length && preamble[start].trim() === "") {
+  while (start < afterTitle.length && afterTitle[start].trim() === "") {
     start += 1;
   }
-  if (start >= preamble.length) {
-    return undefined;
+
+  let subtitle: string | undefined;
+  let remainingStart = start;
+
+  if (start < afterTitle.length && !isSubtitleBlockStarter(afterTitle[start])) {
+    const paragraph: string[] = [afterTitle[start]];
+    let index = start + 1;
+    for (; index < afterTitle.length; index += 1) {
+      const line = afterTitle[index];
+      if (line.trim() === "" || isSubtitleBlockStarter(line)) {
+        break;
+      }
+      paragraph.push(line);
+    }
+    subtitle = paragraph.join("\n").trim() || undefined;
+    remainingStart = index;
   }
 
-  const firstRaw = preamble[start];
-  const first = firstRaw.trim();
-  if (
-    /^(?:>|[-+*]\s|#{1,6}\s|```|~~~| {4}\S|<!--)/.test(first)
-    || /^:::\S*/.test(first)
-    || /^ {4}\S/.test(firstRaw)
-    || /^(?:[*_-]\s*){3,}$/.test(first)
-  ) {
-    return undefined;
+  if (type !== "document") {
+    return { subtitle };
   }
 
-  const paragraph: string[] = [preamble[start]];
-  for (let index = start + 1; index < preamble.length; index += 1) {
-    const line = preamble[index];
-    if (line.trim() === "") {
-      break;
-    }
-    if (/^(?:>|[-+*]\s|#{1,6}\s|```|~~~| {4}\S|<!--)/.test(line.trim()) || /^:::\S*/.test(line.trim())) {
-      break;
-    }
-    paragraph.push(line);
-  }
-  return paragraph.join("\n").trim() || undefined;
+  const cleaned = trimBlankLines(stripDirectiveBlocks(afterTitle.slice(remainingStart)));
+  const intro = cleaned.length > 0 ? cleaned.join("\n") : undefined;
+  return { subtitle, intro };
 }
 
-function stripFooterBlocks(lines: readonly string[]): string[] {
+function stripDirectiveBlocks(lines: readonly string[]): string[] {
   const cleaned: string[] = [];
   let inFooter = false;
   let inSilmaril = false;
@@ -225,12 +275,13 @@ function stripFooterBlocks(lines: readonly string[]): string[] {
 
 function parseFooter(markdown: string): BoardIR["footer"] {
   const lines = markdown.split(/\r?\n/);
+  const contentStart = leadingFrontmatterEnd(lines);
   let titleIndex = -1;
   let slideIndex = lines.length;
   let inFence = false;
   let fenceCharacter: string | null = null;
 
-  for (let index = 0; index < lines.length; index += 1) {
+  for (let index = contentStart; index < lines.length; index += 1) {
     const fence = lines[index].trim().match(/^(`{3,}|~{3,})/);
     if (fence) {
       const character = fence[1][0];
@@ -331,11 +382,12 @@ export interface SlideRange {
 // here so a slide id always maps back to the same source region.
 export function slideRanges(markdown: string): SlideRange[] {
   const lines = markdown.split(/\r?\n/);
+  const contentStart = leadingFrontmatterEnd(lines);
   const headings: Array<{ index: number; title: string }> = [];
   let inFence = false;
   let fenceCharacter: string | null = null;
 
-  for (let index = 0; index < lines.length; index += 1) {
+  for (let index = contentStart; index < lines.length; index += 1) {
     const line = lines[index];
     const fence = line.trim().match(/^(`{3,}|~{3,})/);
     if (fence) {
@@ -443,11 +495,12 @@ function parseSectionBlock(body: string): { subtitle?: string } | undefined {
 }
 
 function linesOutsideFences(markdown: string): string[] {
+  const rawLines = markdown.split(/\r?\n/);
   const lines: string[] = [];
   let inFence = false;
   let fenceCharacter: string | null = null;
 
-  for (const line of markdown.split(/\r?\n/)) {
+  for (const line of rawLines.slice(leadingFrontmatterEnd(rawLines))) {
     const fence = line.trim().match(/^(`{3,}|~{3,})/);
     if (fence) {
       const character = fence[1][0];

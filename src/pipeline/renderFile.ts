@@ -32,11 +32,13 @@ function assembleOutput(
   slides: readonly PresentationSlide[],
   options: RenderOptions,
   footer?: { left?: string; right?: string },
+  intro?: string,
 ): RenderedPresentation {
   const html = board.type === "document"
     ? buildDocument(slides, {
       documentTitle: board.title,
       documentSubtitle: board.subtitle,
+      documentIntro: intro,
       documentFooter: footer,
       version: options.version,
       repositoryUrl: options.repositoryUrl,
@@ -130,8 +132,15 @@ export function render(markdown: string, options: RenderOptions = {}): RenderedP
       });
     }
   }
+  const intro = board.type === "document" && board.intro
+    ? renderMarkdown(
+      board.intro,
+      (source) => inlineImage(source, options.assetBaseDir ?? process.cwd()),
+      options.resolveWikiImage,
+    )
+    : undefined;
   const footer = renderFooter(board.footer, options);
-  return assembleOutput(board, slides, options, footer);
+  return assembleOutput(board, slides, options, footer, intro);
 }
 
 export async function renderAsync(markdown: string, options: RenderOptions = {}): Promise<RenderedPresentation> {
@@ -155,8 +164,11 @@ export async function renderAsync(markdown: string, options: RenderOptions = {})
       });
     }
   }
+  const intro = board.type === "document" && board.intro
+    ? await renderMarkdownAsync(board.intro, resolveImage, options.resolveWikiImage, options.resolveMermaid)
+    : undefined;
   const footer = await renderFooterAsync(board.footer, resolveImage, options.resolveWikiImage, options.resolveMermaid);
-  return assembleOutput(board, slides, options, footer);
+  return assembleOutput(board, slides, options, footer, intro);
 }
 
 export function renderPresentationFromMarkdown(

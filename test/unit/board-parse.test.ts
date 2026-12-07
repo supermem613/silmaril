@@ -171,4 +171,102 @@ describe("parseBoard", () => {
       /duplicate footer block: left/,
     );
   });
+
+  it("extracts document intro content after an immediate subtitle and ignores leading YAML frontmatter", () => {
+    const board = parseBoard([
+      "---",
+      "tags: [cutover]",
+      "# yaml comment should not become title",
+      "---",
+      "# Production Cutover",
+      "Dec 2026",
+      "",
+      ":::silmaril document",
+      ":::",
+      "",
+      ":::footer left",
+      "Platform Team",
+      ":::",
+      "",
+      "> TL;DR: Cutover completes in two phases.",
+      "",
+      "Lead **summary** paragraph.",
+      "",
+      "## Phase 1",
+      "",
+      "Body",
+    ].join("\n"));
+
+    assert.equal(board.type, "document");
+    assert.equal(board.title, "Production Cutover");
+    assert.equal(board.subtitle, "Dec 2026");
+    assert.equal(board.footer?.left, "Platform Team");
+    assert.equal(
+      board.intro,
+      "> TL;DR: Cutover completes in two phases.\n\nLead **summary** paragraph.",
+    );
+    assert.equal(board.slides.length, 1);
+  });
+
+  it("treats text after a directive as document intro rather than subtitle", () => {
+    const board = parseBoard([
+      "# Design Doc",
+      "",
+      ":::silmaril document",
+      ":::",
+      "",
+      "This **intro** replaces the legacy router.",
+      "",
+      "> Key callout.",
+      "",
+      "## Context",
+      "",
+      "Body",
+    ].join("\n"));
+
+    assert.equal(board.type, "document");
+    assert.equal(board.subtitle, undefined);
+    assert.equal(
+      board.intro,
+      "This **intro** replaces the legacy router.\n\n> Key callout.",
+    );
+  });
+
+  it("extracts document intro when title or section headings are omitted", () => {
+    const noTitle = parseBoard([
+      "---",
+      "owner: team",
+      "---",
+      ":::silmaril document",
+      ":::",
+      "",
+      "> Standalone note without headings.",
+    ].join("\n"), "fallback");
+
+    assert.equal(noTitle.type, "document");
+    assert.equal(noTitle.title, "fallback");
+    assert.equal(noTitle.subtitle, undefined);
+    assert.equal(noTitle.intro, "> Standalone note without headings.");
+    assert.equal(noTitle.slides.length, 0);
+  });
+
+  it("does not populate intro in presentation mode and requires subtitle directly after title", () => {
+    const board = parseBoard([
+      "# Architecture review",
+      "",
+      ":::footer left",
+      "Acme",
+      ":::",
+      "",
+      "Not immediately after title",
+      "",
+      "## Request path",
+      "",
+      "Body",
+    ].join("\n"));
+
+    assert.equal(board.type, "presentation");
+    assert.equal(board.subtitle, undefined);
+    assert.equal(board.intro, undefined);
+  });
 });

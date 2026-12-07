@@ -101,6 +101,7 @@ test('AUTHORING.md documents the canonical authoring feature set and disabled co
     /`!\[alt\]\(path\)`/,
     /`!\[\[image\.png\]\]`/,
     /Internal slide\/section links/i,
+    /Document intro/i,
     /Not supported by design/i,
     /Raw HTML/i,
     /YAML frontmatter/i,

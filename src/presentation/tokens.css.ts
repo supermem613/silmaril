@@ -6,15 +6,6 @@ export const engineeringSubtitleCss = `
     line-height: 1.5;
     overflow-wrap: anywhere;
   }
-
-  .engineering-board-subtitle mark,
-  .engineering-card mark,
-  .engineering-footer mark {
-    border-radius: 0.15em;
-    background: #F4D35E;
-    color: #2A2100;
-    padding: 0 0.12em;
-  }
 `;
 
 export const engineeringFooterCss = `
@@ -490,8 +481,54 @@ export const engineeringTokensCss = `
     box-shadow: none;
   }
 
+  .engineering-board-subtitle mark,
+  .engineering-card__content mark,
+  .engineering-card mark,
+  .engineering-footer mark,
+  .engineering-document__footer mark {
+    border-radius: 0.15em;
+    background: #F4D35E;
+    color: #2A2100;
+    padding: 0 0.12em;
+  }
+
+  .engineering-card__content strong,
   .engineering-card strong {
     color: var(--strong);
+  }
+
+  .engineering-card__content a,
+  .engineering-card a,
+  .engineering-footer a,
+  .engineering-document__footer a {
+    color: var(--accent);
+    text-decoration: underline;
+    text-underline-offset: 0.18em;
+    text-decoration-thickness: 0.08em;
+  }
+
+  .engineering-card__content a:visited,
+  .engineering-card a:visited,
+  .engineering-footer a:visited,
+  .engineering-document__footer a:visited {
+    color: var(--accent);
+  }
+
+  .engineering-card__content a:hover,
+  .engineering-card a:hover,
+  .engineering-footer a:hover,
+  .engineering-document__footer a:hover {
+    color: var(--accent-strong);
+  }
+
+  .engineering-card__content a:focus-visible,
+  .engineering-card a:focus-visible,
+  .engineering-footer a:focus-visible,
+  .engineering-document__footer a:focus-visible {
+    color: var(--accent-strong);
+    outline: 2px solid var(--accent-strong);
+    outline-offset: 2px;
+    border-radius: 0.15rem;
   }
 
   .engineering-card h2 {
@@ -502,6 +539,31 @@ export const engineeringTokensCss = `
     letter-spacing: -0.035em;
     line-height: 1.05;
     color: var(--text);
+  }
+
+  .engineering-card h3,
+  .engineering-card h4,
+  .engineering-card h5,
+  .engineering-card h6 {
+    margin: 0;
+    font-family: "Segoe UI Variable Display", "Aptos Display", "Segoe UI", sans-serif;
+    font-weight: 650;
+    letter-spacing: -0.02em;
+    line-height: 1.2;
+    color: var(--text);
+  }
+
+  .engineering-card h3 {
+    font-size: calc(1.75rem * var(--slide-fit, 1));
+  }
+
+  .engineering-card h4 {
+    font-size: calc(1.35rem * var(--slide-fit, 1));
+  }
+
+  .engineering-card h5,
+  .engineering-card h6 {
+    font-size: calc(1.1rem * var(--slide-fit, 1));
   }
 
   .engineering-card p,
@@ -525,6 +587,7 @@ export const engineeringTokensCss = `
     padding-left: 1.4em;
   }
 
+  .engineering-card__content li + li,
   .engineering-card li + li {
     margin-top: 0.35em;
   }
@@ -565,6 +628,7 @@ export const engineeringTokensCss = `
     color: var(--accent-strong);
   }
 
+  .engineering-card__content pre,
   .engineering-card pre {
     margin: 0;
     padding: calc(1rem * var(--slide-fit, 1)) calc(1.1rem * var(--slide-fit, 1));
@@ -575,6 +639,7 @@ export const engineeringTokensCss = `
     overflow: auto;
   }
 
+  .engineering-card__content code,
   .engineering-card code {
     font-family: "Cascadia Code", Consolas, monospace;
     background: rgba(103, 211, 194, 0.12);
@@ -583,23 +648,55 @@ export const engineeringTokensCss = `
     color: var(--code-text);
   }
 
+  .engineering-card__content pre code,
+  .engineering-card pre code {
+    background: transparent;
+    border-radius: 0;
+    padding: 0;
+  }
+
+  .engineering-card__content img,
   .engineering-card img {
-    width: 100%;
     max-width: 100%;
-    max-height: calc(var(--slide-media-height) * var(--slide-fit, 1));
+    height: auto;
     object-fit: contain;
     border-radius: 0.8rem;
     border: 1px solid var(--border);
   }
 
+  .engineering-card img {
+    width: 100%;
+    max-height: calc(var(--slide-media-height) * var(--slide-fit, 1));
+  }
+
+  .engineering-card__content blockquote,
   .engineering-card blockquote {
     margin: 0;
     padding: calc(0.75rem * var(--slide-fit, 1)) calc(1rem * var(--slide-fit, 1));
     border-left: 3px solid var(--accent);
+    border-radius: 0 0.45rem 0.45rem 0;
     color: var(--muted);
     background: rgba(103, 211, 194, 0.08);
   }
 
+  .engineering-card__content blockquote p,
+  .engineering-card blockquote p {
+    margin: 0;
+    color: inherit;
+  }
+
+  .engineering-card__content blockquote p + p,
+  .engineering-card blockquote p + p {
+    margin-top: calc(0.5rem * var(--slide-fit, 1));
+  }
+
+  .engineering-card__content blockquote blockquote,
+  .engineering-card blockquote blockquote {
+    margin-top: calc(0.6rem * var(--slide-fit, 1));
+    background: rgba(103, 211, 194, 0.06);
+  }
+
+  .engineering-card__content hr,
   .engineering-card hr {
     border: 0;
     border-top: 1px solid var(--border);
