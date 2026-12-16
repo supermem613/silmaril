@@ -149,11 +149,12 @@ const previewBridgeScript = `
 
 function addPreviewBridge(html: string): string {
   const closingBody = '  </body>';
-  if (!html.includes(closingBody)) {
+  const closingIndex = html.lastIndexOf(closingBody);
+  if (closingIndex === -1) {
     throw new Error('Silmaril presentation is missing its closing body tag.');
   }
 
-  return html.replace(closingBody, `${previewBridgeScript}\n${closingBody}`);
+  return `${html.slice(0, closingIndex)}${previewBridgeScript}\n${html.slice(closingIndex)}`;
 }
 
 // Typical slide decks hold 1-10 Mermaid diagrams; 64 entries cover multiple open notes without unbounded growth.

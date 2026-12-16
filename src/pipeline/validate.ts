@@ -7,13 +7,13 @@ export function validateBuildOutput(html: string): void {
   if (!html.includes("<body")) {
     issues.push("missing body element");
   }
-  if (!html.includes("</body>")) {
+  if (html.lastIndexOf("</body>") === -1) {
     issues.push("missing closing body tag");
   }
-  if (!html.includes("</html>")) {
+  if (html.lastIndexOf("</html>") === -1) {
     issues.push("missing closing html tag");
   }
-  if (html.trim().length === 0) {
+  if (html.length === 0 || !/\S/.test(html)) {
     issues.push("empty build output");
   }
 

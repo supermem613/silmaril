@@ -132,6 +132,14 @@ function createOverviewStep(placements: readonly SlidePlacement[], content: stri
   };
 }
 
+let cachedImpressScript: string | undefined;
+
+function getImpressScript(): string {
+  // Keep this literal readFileSync expression intact so obsidian/esbuild.mjs can inline impress.min.js.
+  cachedImpressScript ??= readFileSync(new URL("../../assets/vendor/impress.min.js", import.meta.url), "utf8");
+  return cachedImpressScript;
+}
+
 export function buildPresentation(
   slides: readonly PresentationSlide[],
   options: PresentationOptions,
@@ -188,6 +196,6 @@ export function buildPresentation(
       "max-scale": 2,
     },
     steps,
-    impressScript: readFileSync(new URL("../../assets/vendor/impress.min.js", import.meta.url), "utf8"),
+    impressScript: getImpressScript(),
   });
 }
