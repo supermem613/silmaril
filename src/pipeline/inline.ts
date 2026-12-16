@@ -11,13 +11,25 @@ export interface InlineResult {
   markdown: string;
 }
 
+const BASE64_DATA_URI_HEADER = /^data:(image\/(?:png|jpeg|gif|svg\+xml|webp|avif));base64$/i;
+const BASE64_PAYLOAD_PATTERN = /^[a-z\d+/=]+$/i;
+const WHITESPACE_PATTERN = /\s/;
+
 export function normalizeImageDataUri(reference: string): string | null {
   const trimmed = reference.trim();
-  const base64Match = trimmed.match(/^data:(image\/(?:png|jpeg|gif|svg\+xml|webp|avif));base64,([\s\S]+)$/i);
-  if (base64Match) {
-    const compactPayload = base64Match[2].replace(/\s+/g, '');
-    if (/^[a-z\d+/=]+$/i.test(compactPayload) && compactPayload.length > 0) {
-      return `data:${base64Match[1].toLowerCase()};base64,${compactPayload}`;
+  const commaIndex = trimmed.indexOf(',');
+  if (commaIndex === -1 || commaIndex >= trimmed.length - 1) {
+    return null;
+  }
+  const header = trimmed.slice(0, commaIndex);
+  const headerMatch = header.match(BASE64_DATA_URI_HEADER);
+  if (headerMatch) {
+    const rawPayload = trimmed.slice(commaIndex + 1);
+    const hasWhitespace = WHITESPACE_PATTERN.test(rawPayload);
+    const compactPayload = hasWhitespace ? rawPayload.replace(/\s+/g, '') : rawPayload;
+    if (compactPayload.length > 0 && BASE64_PAYLOAD_PATTERN.test(compactPayload)) {
+      const normalizedHeader = `data:${headerMatch[1].toLowerCase()};base64`;
+      return !hasWhitespace && header === normalizedHeader ? trimmed : `${normalizedHeader},${compactPayload}`;
     }
     return null;
   }

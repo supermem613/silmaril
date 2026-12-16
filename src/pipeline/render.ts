@@ -23,6 +23,7 @@ interface RenderEnv {
   resolveImage?: (source: string) => string;
   resolveWikiImage?: (source: string) => string;
   resolveMermaid?: (source: string) => string;
+  normalizedImageCache?: Map<string, string | null>;
   linkCloseStack?: string[];
 }
 
@@ -486,9 +487,24 @@ function createSharedMarkdownRenderer(): MarkdownIt {
     const rawAlt = token?.content || (typeof token?.attrGet === "function" ? token.attrGet("alt") : "") || "";
     const parsedAlt = parseImageAltHints(String(rawAlt));
     const reference = typeof token?.attrGet === "function" ? token.attrGet("src") : "";
-    const resolveImage = (env as RenderEnv | undefined)?.resolveImage;
+    const renderEnv = env as RenderEnv | undefined;
+    const resolveImage = renderEnv?.resolveImage;
     const rawSource = reference && resolveImage ? resolveImage(reference) : reference;
-    const source = rawSource ? normalizeImageDataUri(rawSource) : null;
+    let source: string | null = null;
+    if (rawSource) {
+      const normalizedCache = renderEnv?.normalizedImageCache;
+      if (normalizedCache) {
+        const cached = normalizedCache.get(rawSource);
+        if (cached !== undefined) {
+          source = cached;
+        } else {
+          source = normalizeImageDataUri(rawSource);
+          normalizedCache.set(rawSource, source);
+        }
+      } else {
+        source = normalizeImageDataUri(rawSource);
+      }
+    }
     if (source) {
       const width = token.attrGet("width") || parsedAlt.width;
       const height = token.attrGet("height") || parsedAlt.height;
@@ -511,7 +527,8 @@ function createSharedMarkdownRenderer(): MarkdownIt {
         height ? ` height="${escapeHtml(height)}"` : "",
       ].join("");
       const alignClass = parsedAlt.align ? ` class="silmaril-img--${parsedAlt.align}"` : "";
-      return `<img src="${escapeHtml(source)}" alt="${escapeHtml(parsedAlt.alt)}"${dimensions}${alignClass}>`;
+      // normalizeImageDataUri guarantees data:<mime>;base64,<[A-Za-z0-9+/=]+>, containing no HTML metacharacters.
+      return `<img src="${source}" alt="${escapeHtml(parsedAlt.alt)}"${dimensions}${alignClass}>`;
     }
     return parsedAlt.alt ? escapeHtml(parsedAlt.alt) : "";
   };
@@ -561,6 +578,7 @@ interface RenderHooks {
   readonly resolveImage?: (source: string) => string;
   readonly resolveWikiImage?: (source: string) => string;
   readonly resolveMermaid?: (source: string) => string;
+  readonly normalizedImageCache?: Map<string, string | null>;
 }
 
 function hasMarkdownReferences(references?: MarkdownReferences): references is MarkdownReferences {
@@ -662,8 +680,9 @@ export function renderMarkdown(
   resolveImage?: (source: string) => string,
   resolveWikiImage?: (source: string) => string,
   references?: MarkdownReferences,
+  normalizedImageCache?: Map<string, string | null>,
 ): string {
-  const hooks: RenderHooks = { resolveImage, resolveWikiImage };
+  const hooks: RenderHooks = { resolveImage, resolveWikiImage, normalizedImageCache };
   return renderSegments(parseSegments(markdown, SHARED_MARKDOWN_RENDERER, hooks, references), SHARED_MARKDOWN_RENDERER);
 }
 
@@ -673,10 +692,12 @@ export async function renderMarkdownAsync(
   resolveWikiImage?: (source: string) => string,
   resolveMermaid?: (source: string) => Promise<string>,
   references?: MarkdownReferences,
+  normalizedImageCache?: Map<string, string | null>,
 ): Promise<string> {
   const mermaidSources: string[] = [];
   const hooks: RenderHooks = {
     resolveWikiImage,
+    normalizedImageCache,
     resolveMermaid: (source) => {
       const index = mermaidSources.length;
       mermaidSources.push(source);

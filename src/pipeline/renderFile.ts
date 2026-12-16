@@ -71,31 +71,21 @@ function createDefaultWikiImageResolver(
 
 function renderFooter(
   footer: BoardIR["footer"],
-  options: RenderOptions,
+  resolveLocal: (source: string) => string,
   resolveWikiImage: (source: string) => string,
   references: MarkdownReferences,
+  normalizedImageCache: Map<string, string | null>,
 ): { left?: string; right?: string } | undefined {
   if (!footer) {
     return undefined;
   }
-  const assetDirs = options.assetDirs ?? [];
   let left: string | undefined;
   if (footer.left) {
-    left = renderMarkdown(
-      footer.left,
-      (source) => inlineImage(source, options.assetBaseDir ?? process.cwd(), assetDirs),
-      resolveWikiImage,
-      references,
-    );
+    left = renderMarkdown(footer.left, resolveLocal, resolveWikiImage, references, normalizedImageCache);
   }
   let right: string | undefined;
   if (footer.right) {
-    right = renderMarkdown(
-      footer.right,
-      (source) => inlineImage(source, options.assetBaseDir ?? process.cwd(), assetDirs),
-      resolveWikiImage,
-      references,
-    );
+    right = renderMarkdown(footer.right, resolveLocal, resolveWikiImage, references, normalizedImageCache);
   }
   return {
     left,
@@ -109,17 +99,18 @@ async function renderFooterAsync(
   resolveWikiImage: (source: string) => string,
   resolveMermaid: (source: string) => Promise<string>,
   references: MarkdownReferences,
+  normalizedImageCache: Map<string, string | null>,
 ): Promise<{ left?: string; right?: string } | undefined> {
   if (!footer) {
     return undefined;
   }
   let left: string | undefined;
   if (footer.left) {
-    left = await renderMarkdownAsync(footer.left, resolveImage, resolveWikiImage, resolveMermaid, references);
+    left = await renderMarkdownAsync(footer.left, resolveImage, resolveWikiImage, resolveMermaid, references, normalizedImageCache);
   }
   let right: string | undefined;
   if (footer.right) {
-    right = await renderMarkdownAsync(footer.right, resolveImage, resolveWikiImage, resolveMermaid, references);
+    right = await renderMarkdownAsync(footer.right, resolveImage, resolveWikiImage, resolveMermaid, references, normalizedImageCache);
   }
   return {
     left,
@@ -133,11 +124,20 @@ export function render(markdown: string, options: RenderOptions = {}): RenderedP
   const assetDirs = mergeAssetDirs(baseDir, board.assets, options.assetDirs);
   const resolveWikiImage = options.resolveWikiImage ?? createDefaultWikiImageResolver(baseDir, assetDirs);
   const references = extractMarkdownReferences(markdown);
-  const resolveLocal = (source: string) => inlineImage(source, baseDir, assetDirs);
+  const normalizedImageCache = new Map<string, string | null>();
+  const localImageCache = new Map<string, string>();
+  const resolveLocal = (source: string) => {
+    let resolved = localImageCache.get(source);
+    if (resolved === undefined) {
+      resolved = inlineImage(source, baseDir, assetDirs);
+      localImageCache.set(source, resolved);
+    }
+    return resolved;
+  };
   const slides: PresentationSlide[] = [];
   for (const slide of board.slides) {
     const renderedNotes = slide.notes
-      ? renderMarkdown(slide.notes, resolveLocal, resolveWikiImage, references)
+      ? renderMarkdown(slide.notes, resolveLocal, resolveWikiImage, references, normalizedImageCache)
       : undefined;
     if (slide.kind === "section") {
       slides.push({
@@ -152,12 +152,12 @@ export function render(markdown: string, options: RenderOptions = {}): RenderedP
         id: slide.id,
         title: slide.title,
         kind: "content",
-        content: renderMarkdown(slide.body, resolveLocal, resolveWikiImage, references),
+        content: renderMarkdown(slide.body, resolveLocal, resolveWikiImage, references, normalizedImageCache),
         ...(renderedNotes ? { notes: renderedNotes } : {}),
       });
     }
   }
-  const footer = renderFooter(board.footer, { ...options, assetDirs }, resolveWikiImage, references);
+  const footer = renderFooter(board.footer, resolveLocal, resolveWikiImage, references, normalizedImageCache);
   return assemblePresentation(board, slides, options, footer);
 }
 
@@ -168,6 +168,7 @@ export async function renderAsync(markdown: string, options: RenderOptions = {})
   const resolveImage = createAsyncImageResolver(baseDir, { assetDirs });
   const resolveWikiImage = options.resolveWikiImage ?? createDefaultWikiImageResolver(baseDir, assetDirs);
   const references = extractMarkdownReferences(markdown);
+  const normalizedImageCache = new Map<string, string | null>();
   const ownedMermaidSession = options.resolveMermaid ? undefined : createMermaidSession();
   const resolveMermaid = options.resolveMermaid ?? (async (source: string) => {
     const svg = await ownedMermaidSession!.render(source);
@@ -181,7 +182,7 @@ export async function renderAsync(markdown: string, options: RenderOptions = {})
     const slides: PresentationSlide[] = [];
     for (const slide of board.slides) {
       const renderedNotes = slide.notes
-        ? await renderMarkdownAsync(slide.notes, resolveImage, resolveWikiImage, resolveMermaid, references)
+        ? await renderMarkdownAsync(slide.notes, resolveImage, resolveWikiImage, resolveMermaid, references, normalizedImageCache)
         : undefined;
       if (slide.kind === "section") {
         slides.push({
@@ -196,12 +197,12 @@ export async function renderAsync(markdown: string, options: RenderOptions = {})
           id: slide.id,
           title: slide.title,
           kind: "content",
-          content: await renderMarkdownAsync(slide.body, resolveImage, resolveWikiImage, resolveMermaid, references),
+          content: await renderMarkdownAsync(slide.body, resolveImage, resolveWikiImage, resolveMermaid, references, normalizedImageCache),
           ...(renderedNotes ? { notes: renderedNotes } : {}),
         });
       }
     }
-    const footer = await renderFooterAsync(board.footer, resolveImage, resolveWikiImage, resolveMermaid, references);
+    const footer = await renderFooterAsync(board.footer, resolveImage, resolveWikiImage, resolveMermaid, references, normalizedImageCache);
     return assemblePresentation(board, slides, options, footer);
   } finally {
     if (ownedMermaidSession) {
