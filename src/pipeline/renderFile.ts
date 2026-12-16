@@ -8,6 +8,7 @@ import { validateBuildOutput } from "./validate.js";
 import type { BoardIR, PresentationTheme } from "./types.js";
 import { buildPresentation } from "../presentation/index.js";
 import type { PresentationSlide } from "../presentation/index.js";
+import { buildDocument } from "../presentation/document.js";
 
 export interface RenderOptions {
   readonly title?: string;
@@ -26,6 +27,7 @@ export type RenderPresentationOptions = RenderOptions;
 export interface RenderedPresentation {
   readonly html: string;
   readonly slideCount: number;
+  readonly type: "presentation" | "document";
 }
 
 function mergeAssetDirs(
@@ -43,23 +45,34 @@ function mergeAssetDirs(
   return dirs;
 }
 
-function assemblePresentation(
+function assembleOutput(
   board: BoardIR,
   slides: readonly PresentationSlide[],
   options: RenderOptions,
   footer?: { left?: string; right?: string },
+  intro?: string,
 ): RenderedPresentation {
-  const html = buildPresentation(slides, {
-    documentTitle: board.title,
-    documentSubtitle: board.subtitle,
-    documentFooter: footer,
-    defaultTheme: options.theme ?? board.theme,
-    version: options.version,
-    repositoryUrl: options.repositoryUrl,
-    liveReload: options.liveReload,
-  });
+  const html = board.type === "document"
+    ? buildDocument(slides, {
+      documentTitle: board.title,
+      documentSubtitle: board.subtitle,
+      documentIntro: intro,
+      documentFooter: footer,
+      version: options.version,
+      repositoryUrl: options.repositoryUrl,
+      liveReload: options.liveReload,
+    })
+    : buildPresentation(slides, {
+      documentTitle: board.title,
+      documentSubtitle: board.subtitle,
+      documentFooter: footer,
+      defaultTheme: options.theme ?? board.theme,
+      version: options.version,
+      repositoryUrl: options.repositoryUrl,
+      liveReload: options.liveReload,
+    });
   validateBuildOutput(html);
-  return { html, slideCount: slides.length };
+  return { html, slideCount: slides.length, type: board.type };
 }
 
 function createDefaultWikiImageResolver(
@@ -157,8 +170,11 @@ export function render(markdown: string, options: RenderOptions = {}): RenderedP
       });
     }
   }
+  const intro = board.type === "document" && board.intro
+    ? renderMarkdown(board.intro, resolveLocal, resolveWikiImage, references, normalizedImageCache)
+    : undefined;
   const footer = renderFooter(board.footer, resolveLocal, resolveWikiImage, references, normalizedImageCache);
-  return assemblePresentation(board, slides, options, footer);
+  return assembleOutput(board, slides, options, footer, intro);
 }
 
 export async function renderAsync(markdown: string, options: RenderOptions = {}): Promise<RenderedPresentation> {
@@ -202,8 +218,11 @@ export async function renderAsync(markdown: string, options: RenderOptions = {})
         });
       }
     }
+    const intro = board.type === "document" && board.intro
+      ? await renderMarkdownAsync(board.intro, resolveImage, resolveWikiImage, resolveMermaid, references, normalizedImageCache)
+      : undefined;
     const footer = await renderFooterAsync(board.footer, resolveImage, resolveWikiImage, resolveMermaid, references, normalizedImageCache);
-    return assemblePresentation(board, slides, options, footer);
+    return assembleOutput(board, slides, options, footer, intro);
   } finally {
     if (ownedMermaidSession) {
       await ownedMermaidSession.close();

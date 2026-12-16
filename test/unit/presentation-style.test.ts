@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { buildDocument } from "../../src/presentation/document.js";
+import { engineeringDocumentCss } from "../../src/presentation/document.css.js";
 import { buildPresentation, type PresentationSlide } from "../../src/presentation/index.js";
 import { engineeringNavigationScript, engineeringProgressMarkup } from "../../src/presentation/toggle.js";
 import { engineeringTokensCss } from "../../src/presentation/tokens.css.js";
@@ -226,4 +228,53 @@ test("wraps the engineering board after five slides and centers the final row", 
 test("reserves viewport gutters around focused engineering slides", () => {
   const html = buildPresentation([], { documentTitle: "Gutters" });
   assert.match(html, /id="impress" data-width="1120" data-height="820"/);
+});
+
+test("harmonizes shared Markdown content styles across presentations and documents", () => {
+  const content = [
+    "<h3>Subheading</h3>",
+    "<blockquote><p>Quoted <strong>signal</strong></p><blockquote><p>Nested</p></blockquote></blockquote>",
+    "<p>See <a href=\"https://example.com\">docs</a>, <mark>key</mark>, and <code>inline()</code>.</p>",
+    "<pre><code>const x = 1;</code></pre>",
+    "<hr>",
+  ].join("\n");
+  const presentationHtml = buildPresentation(
+    [{ id: "shared", title: "Shared", content }],
+    { documentTitle: "No Subtitle Presentation" },
+  );
+  const documentHtml = buildDocument(
+    [{ id: "shared", title: "Shared", content }],
+    { documentTitle: "No Subtitle Document" },
+  );
+
+  for (const html of [presentationHtml, documentHtml]) {
+    assert.match(html, /\.engineering-card__content\s+blockquote[\s\S]*?border-left:\s*3px solid var\(--accent\)/i);
+    assert.match(html, /\.engineering-card__content\s+blockquote\s+p[\s\S]*?color:\s*inherit/i);
+    assert.match(html, /\.engineering-card__content\s+blockquote\s+blockquote/i);
+    assert.match(html, /\.engineering-card__content\s+pre[\s\S]*?background:\s*var\(--code-bg\)/i);
+    assert.match(html, /\.engineering-card__content\s+code[\s\S]*?color:\s*var\(--code-text\)/i);
+    assert.match(html, /\.engineering-card__content\s+pre\s+code[\s\S]*?background:\s*transparent/i);
+    assert.match(html, /\.engineering-card__content\s+mark[\s\S]*?background:\s*#F4D35E/i);
+    assert.match(html, /\.engineering-card__content\s+strong[\s\S]*?color:\s*var\(--strong\)/i);
+    assert.match(html, /\.engineering-card__content\s+hr[\s\S]*?border-top:\s*1px solid var\(--border\)/i);
+    assert.match(html, /\.engineering-card__content\s+img[\s\S]*?max-width:\s*100%/i);
+    assert.match(html, /\.engineering-card__content\s+a[\s\S]*?color:\s*var\(--accent\)/i);
+    assert.match(html, /\.engineering-card__content\s+a:hover[\s\S]*?color:\s*var\(--accent-strong\)/i);
+    assert.match(html, /\.engineering-card__content\s+li\s*\+\s*li[\s\S]*?margin-top:\s*0\.35em/i);
+  }
+
+  assert.match(engineeringTokensCss, /\.engineering-card\s+h3\s*\{[^}]*font-size:/i);
+  assert.match(engineeringTokensCss, /\.engineering-card\s+h4\s*\{[^}]*font-size:/i);
+  assert.match(engineeringDocumentCss, /\.engineering-document__section\s+blockquote\s*\{[^}]*margin:/i);
+  assert.match(engineeringDocumentCss, /\.engineering-document__section\s+pre\s*\{[^}]*margin:/i);
+  assert.match(engineeringDocumentCss, /\.engineering-document__section\s+hr\s*\{[^}]*margin:/i);
+  assert.match(engineeringDocumentCss, /\.engineering-document__section\s+h5,\s*\.engineering-document__section\s+h6\s*\{/i);
+  assert.doesNotMatch(engineeringDocumentCss, /\.engineering-document__section\.engineering-card/);
+
+  const darkAccent = engineeringTokensCss.match(/--dark-accent:\s*(#[0-9a-f]{6})/i)?.[1];
+  const lightAccent = engineeringTokensCss.match(/--light-accent:\s*(#[0-9a-f]{6})/i)?.[1];
+  assert.ok(darkAccent, "expected a --dark-accent token for links");
+  assert.ok(lightAccent, "expected a --light-accent token for links");
+  assert.ok(contrastRatio(darkAccent, "#000000") >= 4.5, `expected --dark-accent ${darkAccent} to meet WCAG AA contrast on black`);
+  assert.ok(contrastRatio(lightAccent, "#FFFFFF") >= 4.5, `expected --light-accent ${lightAccent} to meet WCAG AA contrast on white`);
 });

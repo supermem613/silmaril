@@ -1,6 +1,6 @@
 # Silmaril
 
-Silmaril is a trivial, no-frills Markdown-to-slides pipeline for engineers: write headings, get a deterministic single-file HTML presentation.
+Silmaril is a deterministic Markdown pipeline for engineers: write headings, get a presentation or a single-page scrolling document.
 
 ```markdown
 # Service rollout
@@ -22,44 +22,53 @@ npm run build
 node dist/cli.js publish talk.md --out talk.html
 ```
 
-The `#` heading is the presentation title. Each `##` heading starts a slide. If the title is omitted, Silmaril uses the Markdown filename. The output opens on the whole board, works offline, and contains its scripts, styles, local images, and Mermaid diagrams.
+The `#` heading is the output title. Each `##` heading starts a slide or a document section. If the title is omitted, Silmaril uses the Markdown filename. A presentation opens on the whole board; a document opens as a continuous scroll. Both work offline and contain their scripts, styles, local images, and Mermaid diagrams.
 
-The first paragraph directly below the `#` title is an optional plain-text subtitle. Physical line breaks inside that paragraph become multiline subtitle lines on the board overview, not on individual slides.
+## Authoring
 
-Slide content supports inline highlight with `==text==` and strikethrough with `~~text~~`.
+Without an output directive, Silmaril produces a presentation. Add `:::silmaril document` (closed with `:::`) in the title preamble to produce a continuous scrolling document instead, or use `:::silmaril presentation` to select a presentation explicitly.
 
-To make a centered section slide, add a `:::section` block below the slide heading:
+Silmaril supports:
 
-```markdown
-## Architecture
-:::section
-Paths, storage, and recovery
-:::
-```
+- **Structure**: `#` title, optional plain-text subtitle directly after `#`, optional document intro Markdown before the first `##` (`document` mode), and `##` slides or document sections.
+- **Directives**: `:::silmaril`, `:::section`, `:::footer left` / `:::footer right`, `:::columns` (with top-level `---` column dividers), `:::grid`, and `:::notes`.
+- **Markdown & visual blocks**: YAML frontmatter (`theme`, `title`, `subtitle`, `assets`, `footer`), paragraphs, sub-headings (`###`–`######`), blockquotes (`>`) and callouts (`> [!NOTE]`), lists, tables, horizontal rules, syntax-highlighted code, Mermaid diagrams, inline ```` ```svg ````, ```` ```chart ````, KaTeX math (`$...# Silmaril
 
-Leave the block empty for a title-only section slide:
+Silmaril is a deterministic Markdown pipeline for engineers: write headings, get a presentation or a single-page scrolling document.
 
 ```markdown
-## Architecture
-:::section
-:::
+# Service rollout
+
+The plan for the final traffic cohort
+
+## Current state
+
+The new API serves 80% of traffic.
+
+## Next step
+
+Move the final cohort after the error budget review.
 ```
 
-The section subtitle is plain text. It supports line breaks but not Markdown formatting.
-
-Deck-wide footers can appear in the title preamble:
-
-```markdown
-:::footer left
-![Logo](./logo.png) Acme Engineering
-:::
-
-:::footer right
-Internal · 2026
-:::
+```sh
+npm install
+npm run build
+node dist/cli.js publish talk.md --out talk.html
 ```
 
-Each footer side is optional and accepts one inline-Markdown line. It stays fixed in the bottom-left or bottom-right corner of every overview and focused-slide view. See [the authoring guide](docs/authoring.md) for the complete footer contract.
+The `#` heading is the output title. Each `##` heading starts a slide or a document section. If the title is omitted, Silmaril uses the Markdown filename. A presentation opens on the whole board; a document opens as a continuous scroll. Both work offline and contain their scripts, styles, local images, and Mermaid diagrams.
+
+## Authoring
+
+Without an output directive, Silmaril produces a presentation. Add `:::silmaril document` (closed with `:::`) in the title preamble to produce a continuous scrolling document instead, or use `:::silmaril presentation` to select a presentation explicitly.
+
+Silmaril supports:
+
+- **Structure**: `#` title, optional plain-text subtitle directly after `#`, optional document intro Markdown before the first `##` (`document` mode), and `##` slides or document sections.
+- **Directives**: `:::silmaril`, `:::section`, `:::footer left` / `:::footer right`, `:::columns` (with top-level `---` column dividers), `:::grid`, and `:::notes`.
+ / `$...$`), strong emphasis (amber with WCAG AA contrast across dark and light modes), italic emphasis, `==highlight==`, `~~strikethrough~~`, inline code, external/internal links, and embedded local, vault, reference-definition, or remote images with sizing/alignment hints.
+
+See [docs/AUTHORING.md](docs/AUTHORING.md) for the canonical authoring specification, exact directive rules, and intentionally disabled Markdown features.
 
 ## Present
 
@@ -67,18 +76,18 @@ Use the arrow keys to move between slides, `P` to toggle the presenter notes dra
 
 Dense slides reduce font sizes and text spacing together until their content fits. Slides that already fit keep their normal sizes. If fixed content cannot fit, the card scrolls instead of silently cropping it.
 
+Document output does not run slide navigation or fit fixed cards. Its `##` sections use natural height and scroll in the normal browser viewport.
+
 ## Edit with live reload
 
 Run `silmaril serve talk.md` to open the deck in a local server with live reload. Edit the Markdown or referenced local images in your own editor and the browser reloads on save, so the Markdown file stays the source of truth. Rendering is full fidelity, including Mermaid, inline SVG, SVG charts, callouts, and KaTeX math.
-
-Strong emphasis uses the same amber treatment across dark and light modes with WCAG AA contrast.
 
 ## Commands
 
 | Command | Purpose |
 | --- | --- |
-| `silmaril publish <input>` | Publish a single-file HTML presentation |
-| `silmaril serve <input>` | Serve the deck locally with live reload |
+| `silmaril publish <input>` | Publish a single-file HTML presentation or document |
+| `silmaril serve <input>` | Serve a presentation or document locally with live reload |
 | `silmaril embed <input>` | Embed local/remote images as bottom-of-file reference data URIs |
 | `silmaril export <input>` | Export the presentation to a landscape PDF (`--pdf`) |
 | `silmaril doctor` | Verify the local environment and headless browser |
@@ -87,7 +96,7 @@ Strong emphasis uses the same amber treatment across dark and light modes with W
 
 `publish` accepts `--out <file>` and `--open`, plus `--theme <dark|light>` and `--asset-dir <dir...>`. Without `--out`, the HTML is written to the system temp directory. `serve` accepts `--port <port>` (default 5173), `--open`, `--theme <dark|light>`, and `--asset-dir <dir...>`. `embed` accepts `--out <file>`, `--in-place`, and `--asset-dir <dir...>`. `export` requires `--pdf` and accepts `--out <file>`, `--theme <dark|light>`, and `--asset-dir <dir...>`.
 
-See [the authoring guide](docs/authoring.md) for supported Markdown (including YAML frontmatter, `:::columns`, `:::grid`, `:::notes`, inline ```` ```svg ````, ```` ```chart ````, callouts, math, and image sizing/embedding) and [the schema guide](docs/schema.md) for command output.
+See [docs/AUTHORING.md](docs/AUTHORING.md) for the complete authoring specification and [docs/SCHEMA.md](docs/SCHEMA.md) for command output.
 
 ## Use as a library
 
@@ -105,7 +114,7 @@ const { html, slideCount } = render(markdown, {
 console.log(slideCount);
 ```
 
-`render(markdown, options)` synchronously returns `{ html, slideCount }` and supports local and embedded images. The `options` object can set `title`, `assetBaseDir`, `version`, `repositoryUrl`, or `liveReload`. Local image paths are resolved relative to `assetBaseDir`.
+`render(markdown, options)` synchronously returns `{ html, slideCount, type }` and supports local and embedded images. `type` is `"presentation"` or `"document"`. The `options` object can set `title`, `assetBaseDir`, `assetDirs`, `theme`, `version`, `repositoryUrl`, or `liveReload`. Local image paths are resolved relative to `assetBaseDir`.
 
 Use `renderAsync` when the Markdown contains HTTP or HTTPS image URLs:
 
@@ -117,7 +126,7 @@ const { html, slideCount } = await renderAsync(
 );
 ```
 
-`renderAsync(markdown, options)` accepts the same options and returns a Promise of `{ html, slideCount }`. It downloads remote images and embeds their bytes, so the resulting HTML works offline. CLI publish, live serve, and the Obsidian plugin use this async path internally. Image download failures stop rendering rather than producing a deck with missing images.
+`renderAsync(markdown, options)` accepts the same options and returns a Promise of `{ html, slideCount, type }`. It downloads remote images and embeds their bytes, so the resulting HTML works offline. CLI publish, live serve, and the Obsidian plugin use this async path internally. Image download failures stop rendering rather than producing a missing-image output.
 
 ## Obsidian plugin
 

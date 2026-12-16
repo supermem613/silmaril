@@ -64,7 +64,7 @@ export async function publishCommand(input: string, opts: PublishOptions, deps: 
       ? (isAbsolute(opts.out) ? opts.out : resolve(process.cwd(), opts.out))
       : defaultOutputPath(inputPath);
     const assetDirs = (opts.assetDir ?? []).map((dir) => (isAbsolute(dir) ? dir : resolve(process.cwd(), dir)));
-    const { html, slideCount } = await renderPresentationFromMarkdownAsync(readFileSync(inputPath, "utf8"), inputPath, {
+    const { html, slideCount, type } = await renderPresentationFromMarkdownAsync(readFileSync(inputPath, "utf8"), inputPath, {
       version: PACKAGE_VERSION,
       repositoryUrl: PACKAGE_REPOSITORY_URL,
       theme: opts.theme,
@@ -88,6 +88,7 @@ export async function publishCommand(input: string, opts: PublishOptions, deps: 
       outputPath,
       byteCount: Buffer.byteLength(html, "utf8"),
       slideCount,
+      type,
       open,
     });
     process.exit(0);

@@ -13,7 +13,9 @@ export interface BoardIR {
   id: string;
   rawMarkdown: string;
   title: string;
+  type: "presentation" | "document";
   subtitle?: string;
+  intro?: string;
   theme?: PresentationTheme;
   assets?: string[];
   footer?: {
