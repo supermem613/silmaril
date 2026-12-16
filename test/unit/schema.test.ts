@@ -10,6 +10,8 @@ describe("schema", () => {
       ["schema"],
       ["publish"],
       ["serve"],
+      ["embed"],
+      ["export"],
       ["update"],
     ]);
   });

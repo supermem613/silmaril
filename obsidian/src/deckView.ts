@@ -5,6 +5,7 @@ import {
   Notice,
   WorkspaceLeaf,
 } from 'obsidian';
+import { resolve } from 'node:path';
 import { createWikiImageResolver, renderDeck } from './renderAdapter.js';
 import {
   createRenderScheduler,
@@ -12,9 +13,20 @@ import {
   TimerSurface,
 } from './renderScheduler.js';
 import { createPreviewTransport } from './previewTransport.js';
+import {
+  DEFAULT_SETTINGS,
+  parseAssetDirList,
+  type SilmarilSettings,
+} from './settings.js';
 import { slideRanges } from '../../src/pipeline/parse.js';
 
 export const SILMARIL_VIEW_TYPE = 'silmaril-preview';
+
+export interface SilmarilDeckViewOptions {
+  readonly getSettings?: () => SilmarilSettings;
+  readonly onPublish?: () => Promise<void> | void;
+  readonly onEmbedImage?: () => void;
+}
 
 interface RenderRequest {
   readonly requestId: number;
@@ -33,7 +45,10 @@ export interface PreviewSlideState {
 }
 
 interface PreviewFrameMessage extends PreviewSlideState {
-  readonly type: 'silmaril-preview-ready' | 'silmaril-preview-state';
+  readonly type:
+    | 'silmaril-preview-ready'
+    | 'silmaril-preview-state'
+    | 'silmaril-preview-jump-editor';
 }
 
 // Maps a source-editor cursor line to the deck slide it belongs to. Slide
@@ -62,12 +77,29 @@ export function slideStateForCursorLine(
   return { slideId: ranges[matchedOrder].id, slideIndex: matchedOrder + 1 };
 }
 
+/**
+ * Inverse of slideStateForCursorLine: maps a preview slide ID back to the
+ * 0-based line number of its `## Heading` in the Markdown note.
+ */
+export function cursorLineForSlideId(
+  markdown: string,
+  slideId: string,
+): number | null {
+  if (!slideId || slideId === 'overview') {
+    return 0;
+  }
+  const match = slideRanges(markdown).find((range) => range.id === slideId);
+  return match ? match.headingIndex : null;
+}
+
 export class SilmarilDeckView extends ItemView {
   private activeSlide: PreviewSlideState | null = null;
   private cursorSyncHandle: number | null = null;
+  private errorBannerEl: HTMLElement | null = null;
   private iframe: HTMLIFrameElement | null = null;
   private hasFocusedInitialDeck = false;
   private hasNavigatedDeck = false;
+  private actionsRegistered = false;
   private nextRequestId = 0;
   private lastRenderedSourceView: MarkdownView | null = null;
   private latestRenderRequest: RenderRequest | null = null;
@@ -83,6 +115,7 @@ export class SilmarilDeckView extends ItemView {
   constructor(
     leaf: WorkspaceLeaf,
     private readonly getSourceView: () => MarkdownView | null,
+    private readonly options: SilmarilDeckViewOptions = {},
   ) {
     super(leaf);
 
@@ -112,7 +145,7 @@ export class SilmarilDeckView extends ItemView {
       schedule: (callback, delayMs) =>
         window.setTimeout(() => {
           Promise.resolve(callback()).catch((error: unknown) => {
-            new Notice(`Silmaril preview failed: ${this.errorMessage(error)}`);
+            this.showErrorBanner(`Silmaril preview failed: ${this.errorMessage(error)}`);
           });
         }, delayMs),
       cancel: (handle) => {
@@ -124,12 +157,16 @@ export class SilmarilDeckView extends ItemView {
       },
     };
 
+    const settings = this.getSettings();
     this.scheduler = createRenderScheduler<RenderRequest, RenderResult>({
       timer,
-      debounceMs: 250,
+      debounceMs: settings.debounceMs,
       getRequestId: (request) => request.requestId,
       getResultRequestId: (result) => result.requestId,
       saveBeforeRender: async (request) => {
+        if (!this.getSettings().autoSaveBeforePreview) {
+          return;
+        }
         try {
           await request.view.save();
         } catch (error: unknown) {
@@ -146,7 +183,14 @@ export class SilmarilDeckView extends ItemView {
           const adapter = this.getFileSystemAdapter();
           const sourcePath = adapter.getFullPath(file.path);
           const resolveWikiImage = createWikiImageResolver(this.app.metadataCache, adapter, file.path);
-          const rendered = await renderDeck(request.view.editor.getValue(), sourcePath, resolveWikiImage);
+          const currentSettings = this.getSettings();
+          const assetDirs = parseAssetDirList(currentSettings.assetDirs).map((dir) =>
+            typeof adapter.getBasePath === 'function' ? resolve(adapter.getBasePath(), dir) : dir,
+          );
+          const rendered = await renderDeck(request.view.editor.getValue(), sourcePath, resolveWikiImage, {
+            theme: currentSettings.defaultTheme === 'deck' ? undefined : currentSettings.defaultTheme,
+            assetDirs,
+          });
           this.scheduler.complete({
             requestId: request.requestId,
             html: rendered.html,
@@ -167,12 +211,13 @@ export class SilmarilDeckView extends ItemView {
             if (this.latestRenderRequest?.requestId !== result.requestId) {
               return;
             }
+            this.clearErrorBanner();
             this.lastRenderedSourceView = result.view;
             this.latestRenderRequest = null;
           })
           .catch((error: unknown) => {
             this.invalidateFailedRequest(result);
-            new Notice(`Silmaril preview failed: ${this.errorMessage(error)}`);
+            this.showErrorBanner(`Silmaril preview failed: ${this.errorMessage(error)}`);
           });
       },
     });
@@ -190,12 +235,66 @@ export class SilmarilDeckView extends ItemView {
     return 'presentation';
   }
 
+  refreshNow(): void {
+    this.enqueueActiveView(true);
+  }
+
+  jumpToActiveSlideInEditor(slideId?: string): boolean {
+    const view = this.getSourceView();
+    if (view === null) {
+      return false;
+    }
+    const targetId = slideId ?? this.activeSlide?.slideId ?? 'overview';
+    const line = cursorLineForSlideId(view.editor.getValue(), targetId);
+    if (line === null) {
+      return false;
+    }
+    view.editor.setCursor({ line, ch: 0 });
+    if (typeof view.editor.scrollIntoView === 'function') {
+      view.editor.scrollIntoView({ from: { line, ch: 0 }, to: { line, ch: 0 } }, true);
+    }
+    if (typeof view.editor.focus === 'function') {
+      view.editor.focus();
+    }
+    return true;
+  }
+
   protected async onOpen(): Promise<void> {
     this.contentEl.replaceChildren();
     this.contentEl.classList.add('silmaril-preview');
+    this.errorBannerEl = null;
     this.hasFocusedInitialDeck = false;
     this.hasNavigatedDeck = false;
     this.activeSlide = null;
+
+    if (!this.actionsRegistered && typeof this.addAction === 'function') {
+      this.actionsRegistered = true;
+      this.addAction('layout-grid', 'Overview', () => {
+        this.postPreviewCommand('silmaril-preview-overview');
+      });
+      this.addAction('arrow-left-from-line', 'Jump to slide in editor', () => {
+        this.jumpToActiveSlideInEditor();
+      });
+      this.addAction('sun-moon', 'Toggle dark / light theme', () => {
+        this.postPreviewCommand('silmaril-preview-toggle-theme');
+      });
+      this.addAction('sticky-note', 'Toggle presenter notes', () => {
+        this.postPreviewCommand('silmaril-preview-toggle-presenter');
+      });
+      if (this.options.onEmbedImage) {
+        this.addAction('image-plus', 'Embed image into note', () => {
+          this.options.onEmbedImage?.();
+        });
+      }
+      this.addAction('refresh-cw', 'Refresh preview', () => {
+        this.enqueueActiveView(true);
+      });
+      if (this.options.onPublish) {
+        this.addAction('share', 'Publish standalone HTML', () => {
+          void this.options.onPublish?.();
+        });
+      }
+    }
 
     const iframe = this.createIframe();
     this.contentEl.append(iframe);
@@ -225,6 +324,7 @@ export class SilmarilDeckView extends ItemView {
     this.scheduler.dispose();
     this.cancelCursorSync();
     this.cancelPendingNavigation();
+    this.clearErrorBanner();
     this.activeSlide = null;
     this.iframe = null;
     this.hasNavigatedDeck = false;
@@ -363,6 +463,10 @@ export class SilmarilDeckView extends ItemView {
         slideId: message.slideId,
         slideIndex: message.slideIndex,
       };
+      if (message.type === 'silmaril-preview-jump-editor') {
+        this.jumpToActiveSlideInEditor(message.slideId);
+        return;
+      }
       if (this.pendingIframe !== null) {
         this.pendingSlideTarget = this.activeSlide;
         this.pendingRestoreRequested = false;
@@ -449,7 +553,8 @@ export class SilmarilDeckView extends ItemView {
     const slideIndex = data.slideIndex;
     if (
       (type !== 'silmaril-preview-ready' &&
-        type !== 'silmaril-preview-state') ||
+        type !== 'silmaril-preview-state' &&
+        type !== 'silmaril-preview-jump-editor') ||
       typeof slideId !== 'string' ||
       typeof slideIndex !== 'number' ||
       !Number.isInteger(slideIndex) ||
@@ -463,6 +568,64 @@ export class SilmarilDeckView extends ItemView {
       slideId,
       slideIndex,
     };
+  }
+
+  private postPreviewCommand(
+    type:
+      | 'silmaril-preview-overview'
+      | 'silmaril-preview-toggle-theme'
+      | 'silmaril-preview-toggle-presenter',
+  ): void {
+    this.iframe?.contentWindow?.postMessage({ type }, '*');
+  }
+
+  private getSettings(): SilmarilSettings {
+    return this.options.getSettings?.() ?? DEFAULT_SETTINGS;
+  }
+
+  private showErrorBanner(message: string): void {
+    try {
+      this.clearErrorBanner();
+      const banner = document.createElement('div');
+      banner.className = 'silmaril-preview__error';
+      banner.setAttribute('role', 'alert');
+
+      const textEl = document.createElement('div');
+      textEl.className = 'silmaril-preview__error-text';
+      textEl.textContent = message;
+
+      const actionsEl = document.createElement('div');
+      actionsEl.className = 'silmaril-preview__error-actions';
+
+      const retryButton = document.createElement('button');
+      retryButton.type = 'button';
+      retryButton.textContent = 'Retry';
+      retryButton.addEventListener('click', () => {
+        this.clearErrorBanner();
+        this.enqueueActiveView(true);
+      });
+
+      const dismissButton = document.createElement('button');
+      dismissButton.type = 'button';
+      dismissButton.textContent = 'Dismiss';
+      dismissButton.addEventListener('click', () => {
+        this.clearErrorBanner();
+      });
+
+      actionsEl.append(retryButton, dismissButton);
+      banner.append(textEl, actionsEl);
+      this.contentEl.append(banner);
+      this.errorBannerEl = banner;
+    } catch {
+      new Notice(message);
+    }
+  }
+
+  private clearErrorBanner(): void {
+    if (this.errorBannerEl !== null) {
+      this.errorBannerEl.remove();
+      this.errorBannerEl = null;
+    }
   }
 
   private isRecord(value: unknown): value is Record<string, unknown> {

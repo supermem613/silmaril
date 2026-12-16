@@ -30,6 +30,22 @@ export class ItemView {
   }
 }
 export class MarkdownView {}
+export class Modal {
+  constructor(app) {
+    this.app = app;
+  }
+  open() {}
+  close() {}
+}
+export class PluginSettingTab {
+  constructor(app, plugin) {
+    this.app = app;
+    this.plugin = plugin;
+  }
+}
+export class Setting {
+  constructor() {}
+}
 export class Notice {
   constructor(message) {
     globalThis.__silmarilNotices.push(message);
@@ -45,6 +61,9 @@ await build({
   platform: 'node',
   target: 'node22',
   external: ['playwright-core'],
+  banner: {
+    js: "import { createRequire as __silmarilCreateRequire } from 'node:module'; const require = __silmarilCreateRequire(import.meta.url);",
+  },
   outfile: fileURLToPath(harnessUrl),
   stdin: {
     contents: `

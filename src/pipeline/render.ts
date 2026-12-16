@@ -1,9 +1,13 @@
 import MarkdownIt from "markdown-it";
 import type Token from "markdown-it/lib/token.mjs";
 import hljs from "highlight.js";
+import katex from "katex";
+import { renderChartBlock } from "./chart.js";
 import { parseMarkdownSegments } from "./columns.js";
+import { normalizeImageDataUri } from "./inline.js";
 import { renderMermaidBlock } from "./mermaid.js";
-import { renderMermaidBlockAsync } from "./mermaidReal.js";
+import { createMermaidSession } from "./mermaidReal.js";
+import { decodeSvgDataUri, isThemeAwareSvg, renderInlineSvgBlock, renderInlineSvgImage } from "./svg.js";
 
 const DEFAULT_RENDERER_OPTIONS = {
   html: false,
@@ -11,6 +15,88 @@ const DEFAULT_RENDERER_OPTIONS = {
   typographer: false,
   xhtmlOut: false,
 } as const;
+
+export type MarkdownReferences = Readonly<Record<string, { readonly href: string; readonly title: string }>>;
+
+export function extractMarkdownReferences(markdown: string): MarkdownReferences {
+  const parser = new MarkdownIt(DEFAULT_RENDERER_OPTIONS);
+  const defaultValidateLink = parser.validateLink.bind(parser);
+  parser.validateLink = (url: string) => defaultValidateLink(url) || normalizeImageDataUri(url) !== null;
+  const environment: { references?: Record<string, { href: string; title: string }> } = {};
+  parser.parse(markdown, environment);
+  return environment.references ?? {};
+}
+
+interface ParsedImageMeta {
+  alt: string;
+  width?: string;
+  height?: string;
+  align?: "left" | "right" | "center";
+  inline?: boolean;
+}
+
+function parseImageAltHints(rawAlt: string): ParsedImageMeta {
+  if (!rawAlt.includes("|")) {
+    return { alt: rawAlt };
+  }
+  const parts = rawAlt.split("|").map((part) => part.trim());
+  const textParts: string[] = [];
+  let width: string | undefined;
+  let height: string | undefined;
+  let align: "left" | "right" | "center" | undefined;
+  let inline = false;
+
+  for (let index = 0; index < parts.length; index += 1) {
+    const part = parts[index];
+    if (index > 0) {
+      const sizeMatch = part.match(/^([1-9]\d*)(?:x([1-9]\d*))?$/i);
+      if (sizeMatch) {
+        width = sizeMatch[1];
+        height = sizeMatch[2];
+        continue;
+      }
+      const lower = part.toLowerCase();
+      if (lower === "left" || lower === "right" || lower === "center") {
+        align = lower;
+        continue;
+      }
+      if (lower === "inline") {
+        inline = true;
+        continue;
+      }
+    }
+    if (part.length > 0) {
+      textParts.push(part);
+    }
+  }
+  return { alt: textParts.join(" | "), width, height, align, ...(inline ? { inline: true } : {}) };
+}
+
+function renderMathBlock(expression: string): string {
+  const rendered = katex.renderToString(expression.trim(), {
+    displayMode: true,
+    output: "mathml",
+    throwOnError: false,
+  });
+  return `<div class="silmaril-math-block">${rendered}</div>\n`;
+}
+
+function renderMathInline(expression: string): string {
+  const rendered = katex.renderToString(expression.trim(), {
+    displayMode: false,
+    output: "mathml",
+    throwOnError: false,
+  });
+  return `<span class="silmaril-math-inline">${rendered}</span>`;
+}
+
+const CALLOUT_LABELS: Record<string, string> = {
+  note: "Note",
+  tip: "Tip",
+  important: "Important",
+  warning: "Warning",
+  caution: "Caution",
+};
 
 function escapeHtml(value: string): string {
   return value
@@ -47,6 +133,8 @@ function createMarkdownRenderer(
   resolveMermaid?: (source: string) => string,
 ): MarkdownIt {
   const markdownIt = new MarkdownIt(DEFAULT_RENDERER_OPTIONS);
+  const defaultValidateLink = markdownIt.validateLink.bind(markdownIt);
+  markdownIt.validateLink = (url: string) => defaultValidateLink(url) || normalizeImageDataUri(url) !== null;
 
   markdownIt.inline.ruler.before("emphasis", "highlight", (state, silent) => {
     if (!state.src.startsWith("==", state.pos)) {
@@ -81,9 +169,13 @@ function createMarkdownRenderer(
       if (embed.includes("\n") || !/\.(?:png|jpe?g|gif|svg|webp|avif)$/i.test(reference)) {
         return false;
       }
+      const resolvedSource = resolveWikiImage(reference);
+      if (!resolvedSource) {
+        return false;
+      }
       if (!silent) {
         const token = state.push("image", "img", 0);
-        token.attrs = [["src", resolveWikiImage(reference)], ["alt", ""]];
+        token.attrs = [["src", resolvedSource], ["alt", ""]];
         const size = label?.match(/^([1-9]\d*)(?:x([1-9]\d*))?$/);
         token.content = size ? reference : (label || reference);
         if (size) {
@@ -108,16 +200,128 @@ function createMarkdownRenderer(
     return renderCodeBlock(content, "");
   };
 
+  markdownIt.block.ruler.before("fence", "silmaril_math_block", (state, startLine, endLine, silent) => {
+    const startPos = state.bMarks[startLine] + state.tShift[startLine];
+    const maxPos = state.eMarks[startLine];
+    const firstLine = state.src.slice(startPos, maxPos);
+    if (!firstLine.startsWith("$$")) {
+      return false;
+    }
+
+    // Single-line $$ expr $$
+    const trimmedFirst = firstLine.trim();
+    if (trimmedFirst.length > 4 && trimmedFirst.endsWith("$$")) {
+      if (silent) {
+        return true;
+      }
+      const token = state.push("silmaril_math_block", "div", 0);
+      token.block = true;
+      token.content = trimmedFirst.slice(2, -2).trim();
+      token.map = [startLine, startLine + 1];
+      state.line = startLine + 1;
+      return true;
+    }
+
+    if (trimmedFirst !== "$$") {
+      return false;
+    }
+
+    let nextLine = startLine + 1;
+    let foundClose = false;
+    while (nextLine < endLine) {
+      const lineStart = state.bMarks[nextLine] + state.tShift[nextLine];
+      const lineEnd = state.eMarks[nextLine];
+      if (state.src.slice(lineStart, lineEnd).trim() === "$$") {
+        foundClose = true;
+        break;
+      }
+      nextLine += 1;
+    }
+    if (!foundClose) {
+      return false;
+    }
+    if (silent) {
+      return true;
+    }
+
+    const token = state.push("silmaril_math_block", "div", 0);
+    token.block = true;
+    token.content = state.getLines(startLine + 1, nextLine, state.blkIndent, true).trim();
+    token.map = [startLine, nextLine + 1];
+    state.line = nextLine + 1;
+    return true;
+  });
+
+  markdownIt.inline.ruler.before("escape", "silmaril_math_inline", (state, silent) => {
+    if (state.src.charCodeAt(state.pos) !== 0x24 /* $ */) {
+      return false;
+    }
+    if (state.src.charCodeAt(state.pos + 1) === 0x24 /* $$ */) {
+      return false;
+    }
+    const nextChar = state.src[state.pos + 1];
+    if (!nextChar || /\s/.test(nextChar)) {
+      return false;
+    }
+    if (state.pos > 0 && state.src[state.pos - 1] === "\\") {
+      return false;
+    }
+
+    let searchPos = state.pos + 1;
+    while (searchPos < state.posMax) {
+      const idx = state.src.indexOf("$", searchPos);
+      if (idx === -1 || idx >= state.posMax) {
+        return false;
+      }
+      if (state.src[idx - 1] === "\\") {
+        searchPos = idx + 1;
+        continue;
+      }
+      if (/\s/.test(state.src[idx - 1])) {
+        return false;
+      }
+      // Avoid matching currency like "$5 and $10" when followed by a digit.
+      const afterClose = state.src[idx + 1];
+      if (afterClose && /\d/.test(afterClose)) {
+        return false;
+      }
+      const expression = state.src.slice(state.pos + 1, idx);
+      if (!expression.trim() || expression.includes("\n")) {
+        return false;
+      }
+      if (!silent) {
+        const token = state.push("silmaril_math_inline", "span", 0);
+        token.content = expression;
+      }
+      state.pos = idx + 1;
+      return true;
+    }
+    return false;
+  });
+
+  markdownIt.renderer.rules.silmaril_math_block = (tokens, index) => renderMathBlock(tokens[index]?.content ?? "");
+  markdownIt.renderer.rules.silmaril_math_inline = (tokens, index) => renderMathInline(tokens[index]?.content ?? "");
+
   markdownIt.renderer.rules.fence = (tokens, index) => {
     const token = tokens[index];
     const info = token?.info?.trim() ?? "";
     const content = token?.content ?? "";
     const language = info.split(/\s+/)[0] ?? "";
-    if (language.toLowerCase() === "mermaid") {
+    const lowerLang = language.toLowerCase();
+    if (lowerLang === "mermaid") {
       if (resolveMermaid) {
         return resolveMermaid(content);
       }
       return renderMermaidBlock(content);
+    }
+    if (lowerLang === "svg") {
+      return renderInlineSvgBlock(content);
+    }
+    if (lowerLang === "chart") {
+      return renderChartBlock(content);
+    }
+    if (lowerLang === "math" || lowerLang === "latex" || lowerLang === "tex") {
+      return renderMathBlock(content);
     }
     return renderCodeBlock(content, language);
   };
@@ -142,19 +346,155 @@ function createMarkdownRenderer(
   };
   markdownIt.renderer.rules.link_close = () => linkCloseStack.pop() ?? "";
 
+  markdownIt.core.ruler.push("silmaril_callouts", (state) => {
+    const tokens = state.tokens;
+    for (let index = 0; index < tokens.length; index += 1) {
+      if (tokens[index].type !== "blockquote_open") {
+        continue;
+      }
+      // Find matching blockquote_close
+      let depth = 1;
+      let closeIndex = -1;
+      for (let cursor = index + 1; cursor < tokens.length; cursor += 1) {
+        if (tokens[cursor].type === "blockquote_open") {
+          depth += 1;
+        } else if (tokens[cursor].type === "blockquote_close") {
+          depth -= 1;
+          if (depth === 0) {
+            closeIndex = cursor;
+            break;
+          }
+        }
+      }
+      if (closeIndex === -1 || index + 3 > closeIndex) {
+        continue;
+      }
+      if (tokens[index + 1].type !== "paragraph_open" || tokens[index + 2].type !== "inline") {
+        continue;
+      }
+      const inlineToken = tokens[index + 2];
+      const children = inlineToken.children ?? [];
+      const firstChild = children[0];
+      if (!firstChild || firstChild.type !== "text") {
+        continue;
+      }
+      const match = firstChild.content.match(/^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:[ \t]+([^\r\n]+))?/i);
+      if (!match) {
+        continue;
+      }
+      const calloutType = match[1].toLowerCase();
+      const calloutTitle = match[2]?.trim() || CALLOUT_LABELS[calloutType] || match[1];
+      tokens[index].meta = { ...(tokens[index].meta ?? {}), calloutType, calloutTitle };
+      tokens[closeIndex].meta = { ...(tokens[closeIndex].meta ?? {}), calloutType };
+
+      const remainder = firstChild.content.slice(match[0].length);
+      firstChild.content = remainder.replace(/^\s+/, "");
+      if (firstChild.content.length === 0) {
+        children.shift();
+        if (children[0] && (children[0].type === "softbreak" || children[0].type === "hardbreak")) {
+          children.shift();
+        }
+      }
+      if (children.length === 0 && tokens[index + 3]?.type === "paragraph_close") {
+        tokens[index + 1].meta = { ...(tokens[index + 1].meta ?? {}), skipParagraph: true };
+        tokens[index + 3].meta = { ...(tokens[index + 3].meta ?? {}), skipParagraph: true };
+      }
+    }
+  });
+
+  const defaultBlockquoteOpen = markdownIt.renderer.rules.blockquote_open;
+  markdownIt.renderer.rules.blockquote_open = (tokens, index, options, env, self) => {
+    const calloutType = tokens[index]?.meta?.calloutType as string | undefined;
+    if (calloutType) {
+      const title = (tokens[index]?.meta?.calloutTitle as string | undefined) ?? CALLOUT_LABELS[calloutType] ?? calloutType;
+      return `<aside class="silmaril-callout silmaril-callout--${escapeHtml(calloutType)}"><div class="silmaril-callout-title">${escapeHtml(title)}</div>`;
+    }
+    return defaultBlockquoteOpen ? defaultBlockquoteOpen(tokens, index, options, env, self) : self.renderToken(tokens, index, options);
+  };
+
+  const defaultBlockquoteClose = markdownIt.renderer.rules.blockquote_close;
+  markdownIt.renderer.rules.blockquote_close = (tokens, index, options, env, self) => {
+    if (tokens[index]?.meta?.calloutType) {
+      return "</aside>\n";
+    }
+    return defaultBlockquoteClose ? defaultBlockquoteClose(tokens, index, options, env, self) : self.renderToken(tokens, index, options);
+  };
+
+  markdownIt.core.ruler.push("silmaril_figure_caption", (state) => {
+    const tokens = state.tokens;
+    for (let index = 0; index < tokens.length - 2; index += 1) {
+      if (
+        tokens[index].type === "paragraph_open"
+        && tokens[index + 1].type === "inline"
+        && tokens[index + 2].type === "paragraph_close"
+      ) {
+        const children = tokens[index + 1].children ?? [];
+        if (children.length === 1 && children[0].type === "image") {
+          const title = children[0].attrGet("title")?.trim();
+          if (title) {
+            tokens[index].meta = { ...(tokens[index].meta ?? {}), figureCaption: title };
+            tokens[index + 2].meta = { ...(tokens[index + 2].meta ?? {}), figureCaption: title };
+          }
+        }
+      }
+    }
+  });
+
+  const defaultParagraphOpen = markdownIt.renderer.rules.paragraph_open;
+  markdownIt.renderer.rules.paragraph_open = (tokens, index, options, env, self) => {
+    if (tokens[index]?.meta?.skipParagraph) {
+      return "";
+    }
+    if (tokens[index]?.meta?.figureCaption) {
+      return '<figure class="silmaril-figure">';
+    }
+    return defaultParagraphOpen ? defaultParagraphOpen(tokens, index, options, env, self) : self.renderToken(tokens, index, options);
+  };
+
+  const defaultParagraphClose = markdownIt.renderer.rules.paragraph_close;
+  markdownIt.renderer.rules.paragraph_close = (tokens, index, options, env, self) => {
+    if (tokens[index]?.meta?.skipParagraph) {
+      return "";
+    }
+    const caption = tokens[index]?.meta?.figureCaption as string | undefined;
+    if (caption) {
+      return `<figcaption>${escapeHtml(caption)}</figcaption></figure>\n`;
+    }
+    return defaultParagraphClose ? defaultParagraphClose(tokens, index, options, env, self) : self.renderToken(tokens, index, options);
+  };
+
   markdownIt.renderer.rules.image = (tokens, index) => {
     const token = tokens[index];
-    const altText = token?.content || (typeof token?.attrGet === "function" ? token.attrGet("alt") : "") || "";
+    const rawAlt = token?.content || (typeof token?.attrGet === "function" ? token.attrGet("alt") : "") || "";
+    const parsedAlt = parseImageAltHints(String(rawAlt));
     const reference = typeof token?.attrGet === "function" ? token.attrGet("src") : "";
-    const source = reference && resolveImage ? resolveImage(reference) : reference;
-    if (source && /^data:image\/(?:png|jpeg|gif|svg\+xml|webp|avif);base64,[a-z\d+/=]+$/i.test(source)) {
-      const dimensions = ["width", "height"].map((name) => {
-        const value = token.attrGet(name);
-        return value ? ` ${name}="${escapeHtml(value)}"` : "";
-      }).join("");
-      return `<img src="${escapeHtml(source)}" alt="${escapeHtml(String(altText))}"${dimensions}>`;
+    const rawSource = reference && resolveImage ? resolveImage(reference) : reference;
+    const source = rawSource ? normalizeImageDataUri(rawSource) : null;
+    if (source) {
+      const width = token.attrGet("width") || parsedAlt.width;
+      const height = token.attrGet("height") || parsedAlt.height;
+      if (source.startsWith("data:image/svg+xml")) {
+        const decodedSvg = decodeSvgDataUri(source);
+        if (decodedSvg && (parsedAlt.inline || isThemeAwareSvg(decodedSvg))) {
+          const inlineRendered = renderInlineSvgImage(decodedSvg, {
+            alt: parsedAlt.alt,
+            width: width || undefined,
+            height: height || undefined,
+            align: parsedAlt.align,
+          });
+          if (inlineRendered) {
+            return inlineRendered;
+          }
+        }
+      }
+      const dimensions = [
+        width ? ` width="${escapeHtml(width)}"` : "",
+        height ? ` height="${escapeHtml(height)}"` : "",
+      ].join("");
+      const alignClass = parsedAlt.align ? ` class="silmaril-img--${parsedAlt.align}"` : "";
+      return `<img src="${escapeHtml(source)}" alt="${escapeHtml(parsedAlt.alt)}"${dimensions}${alignClass}>`;
     }
-    return altText ? escapeHtml(String(altText)) : "";
+    return parsedAlt.alt ? escapeHtml(parsedAlt.alt) : "";
   };
 
   markdownIt.renderer.rules.html_block = (tokens, index) => {
@@ -193,16 +533,31 @@ function renderCodeBlock(content: string, language: string): string {
 
 type ParsedSegment =
   | { type: "text"; tokens: Token[]; environment: Record<string, unknown> }
-  | { type: "columns"; columns: ParsedSegment[][] };
+  | { type: "columns"; columns: ParsedSegment[][] }
+  | { type: "grid"; columnCount: number; cells: ParsedSegment[][] };
 
-function parseSegments(markdown: string, renderer: MarkdownIt): ParsedSegment[] {
+function parseSegments(
+  markdown: string,
+  renderer: MarkdownIt,
+  references?: MarkdownReferences,
+): ParsedSegment[] {
   return parseMarkdownSegments(markdown)
     .map((segment) => {
       if (segment.type === "columns") {
-        return { type: "columns", columns: segment.content.map((body) => parseSegments(body, renderer)) };
+        return {
+          type: "columns",
+          columns: segment.content.map((body) => parseSegments(body, renderer, references)),
+        };
+      }
+      if (segment.type === "grid") {
+        return {
+          type: "grid",
+          columnCount: segment.columns,
+          cells: segment.content.map((body) => parseSegments(body, renderer, references)),
+        };
       }
 
-      const environment = {};
+      const environment: Record<string, unknown> = references ? { references: { ...references } } : {};
       return { type: "text", tokens: renderer.parse(segment.content, environment), environment };
     });
 }
@@ -214,6 +569,12 @@ function renderSegments(segments: ParsedSegment[], renderer: MarkdownIt): string
         .map((column) => `<div class="column">${renderSegments(column, renderer)}</div>`)
         .join("");
       return `<div class="columns">${columns}</div>`;
+    }
+    if (segment.type === "grid") {
+      const cells = segment.cells
+        .map((cell) => `<div class="engineering-grid-card">${renderSegments(cell, renderer)}</div>`)
+        .join("");
+      return `<div class="engineering-grid" style="--grid-cols: ${segment.columnCount}">${cells}</div>`;
     }
     return renderer.renderer.render(segment.tokens, renderer.options, segment.environment);
   })
@@ -239,6 +600,10 @@ async function resolveImages(
       for (const column of segment.columns) {
         await resolveImages(column, resolveImage);
       }
+    } else if (segment.type === "grid") {
+      for (const cell of segment.cells) {
+        await resolveImages(cell, resolveImage);
+      }
     } else {
       for (const token of imageTokens(segment.tokens)) {
         const source = token.attrGet("src");
@@ -254,9 +619,10 @@ export function renderMarkdown(
   markdown: string,
   resolveImage?: (source: string) => string,
   resolveWikiImage?: (source: string) => string,
+  references?: MarkdownReferences,
 ): string {
   const renderer = createMarkdownRenderer(resolveImage, resolveWikiImage);
-  return renderSegments(parseSegments(markdown, renderer), renderer);
+  return renderSegments(parseSegments(markdown, renderer, references), renderer);
 }
 
 export async function renderMarkdownAsync(
@@ -264,6 +630,7 @@ export async function renderMarkdownAsync(
   resolveImage: (source: string) => Promise<string>,
   resolveWikiImage?: (source: string) => string,
   resolveMermaid?: (source: string) => Promise<string>,
+  references?: MarkdownReferences,
 ): Promise<string> {
   const mermaidSources: string[] = [];
   const renderer = createMarkdownRenderer(
@@ -275,21 +642,30 @@ export async function renderMarkdownAsync(
       return `<div data-silmaril-mermaid="${index}"></div>`;
     },
   );
-  const segments = parseSegments(markdown, renderer);
+  const segments = parseSegments(markdown, renderer, references);
   await resolveImages(segments, resolveImage);
   let html = renderSegments(segments, renderer);
-  for (let index = 0; index < mermaidSources.length; index += 1) {
-    const source = mermaidSources[index];
-    const mermaidSvg = resolveMermaid
-      ? await resolveMermaid(source)
-      : await renderMermaidBlockAsync(source);
-    if (!mermaidSvg) {
-      throw new Error("Real Mermaid rendering is unavailable. Install or run a supported browser engine.");
+  if (mermaidSources.length > 0) {
+    const ownedSession = resolveMermaid ? undefined : createMermaidSession();
+    try {
+      for (let index = 0; index < mermaidSources.length; index += 1) {
+        const source = mermaidSources[index];
+        const mermaidSvg = resolveMermaid
+          ? await resolveMermaid(source)
+          : await ownedSession!.render(source);
+        if (!mermaidSvg) {
+          throw new Error("Real Mermaid rendering is unavailable. Install or run a supported browser engine.");
+        }
+        html = html.replace(
+          `<div data-silmaril-mermaid="${index}"></div>`,
+          () => mermaidSvg,
+        );
+      }
+    } finally {
+      if (ownedSession) {
+        await ownedSession.close();
+      }
     }
-    html = html.replace(
-      `<div data-silmaril-mermaid="${index}"></div>`,
-      () => mermaidSvg,
-    );
   }
   return html;
 }

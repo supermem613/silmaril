@@ -71,6 +71,10 @@ const adapterResult = await build({
   external: externals,
   nodePaths: [path.join(rootDir, 'node_modules')],
   plugins: [embedImpressScript],
+  banner: {
+    // Allow CommonJS dependencies (such as yaml) bundled into this Node ESM test build to require Node built-ins.
+    js: "import { createRequire as __silmarilCreateRequire } from 'node:module'; const require = __silmarilCreateRequire(import.meta.url);",
+  },
   sourcemap: false,
   logLevel: 'silent',
 });

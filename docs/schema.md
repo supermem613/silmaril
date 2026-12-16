@@ -11,7 +11,7 @@ node dist/cli.js schema --summary
 ## Publish
 
 ```text
-silmaril publish <input> [--out <file>] [--open]
+silmaril publish <input> [--out <file>] [--open] [--theme <dark|light>] [--asset-dir <dir...>]
 ```
 
 The success envelope contains:
@@ -34,9 +34,11 @@ The success envelope contains:
 
 ## Other commands
 
+- `embed <input> [--out <file>] [--in-place] [--asset-dir <dir...>]`
+- `export <input> --pdf [--out <file>] [--theme <dark|light>] [--asset-dir <dir...>]`
 - `doctor [--json]`
 - `schema [path...] [--summary]`
-- `serve <input> [--port <port>] [--open]`
+- `serve <input> [--port <port>] [--open] [--theme <dark|light>] [--asset-dir <dir...>]`
 - `update [--json]`
 
 Every command uses exit code `0` for success and `1` for failure. Machine-readable commands write JSON to standard output.

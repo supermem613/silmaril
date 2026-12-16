@@ -1,8 +1,9 @@
 # Silmaril for Obsidian
 
-Preview a Silmaril Markdown deck beside the Obsidian editor. The plugin saves
-the active editor buffer, waits for a short edit debounce, and renders the same
-offline presentation produced by Silmaril.
+Preview a Silmaril Markdown deck beside the Obsidian editor. The plugin reads
+the active editor buffer directly (without forcing disk writes unless you opt
+into auto-save in Settings), waits for a short edit debounce, and renders the
+same offline presentation produced by Silmaril.
 
 ## Install with BRAT
 
@@ -51,6 +52,19 @@ Returning focus to the same note keeps the current preview in place.
 Switching to a different note re-renders it, and saved edits still update the
 preview. Refreshes keep the current slide when it still exists in the updated
 deck.
+
+## Embed images directly inside Obsidian
+
+- **Embed image (file or URL)...**: Pick a local image file or enter an image URL/path, optional alt text, size/alignment hint (such as `480|right` or `inline`), and reference ID. Silmaril inserts `![Alt][id]` at the cursor and appends `[id]: data:...` at the bottom of the note.
+- **Embed all images in note**: Converts all local, vault wikilink, and remote images in the active note into deduplicated bottom-of-file reference `data:` URIs.
+- **Paste clipboard image as embedded reference**: Pastes a clipboard image directly as an embedded reference (or enable **Auto-embed pasted images** in plugin Settings to embed pasted images automatically).
+
+## Authoring helpers, preview toolbar, and settings
+
+- **Preview pane toolbar**: Native pane header buttons jump to Overview, jump from the active slide back to its `## Heading` in the editor (you can also double-click any slide in the preview), toggle dark/light theme, toggle presenter notes, open the Embed Image modal, refresh, or publish HTML.
+- **Block insert commands**: Command palette actions insert `:::columns`, `:::section`, `:::grid`, `:::notes`, ```` ```svg ````, and ```` ```chart ```` blocks at the cursor.
+- **Inline error banner**: Render errors display in a persistent, dismissible banner with a **Retry** button at the top of the preview pane and clear automatically on the next successful render.
+- **Settings tab**: Configure default theme (`deck` / `dark` / `light`), live preview debounce (ms), optional auto-save before preview (off by default), auto-embed pasted images, and extra asset directories.
 
 ## Publish HTML
 

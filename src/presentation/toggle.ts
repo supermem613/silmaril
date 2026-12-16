@@ -1,8 +1,11 @@
-export function engineeringToggleMarkup(): string {
+export function engineeringToggleMarkup(defaultTheme: "dark" | "light" = "dark"): string {
+  const isLight = defaultTheme === "light";
+  const label = isLight ? "Dark mode" : "Light mode";
+  const aria = isLight ? "Switch to dark mode" : "Switch to light mode";
   return `
-  <div class="engineering-shell" data-theme="dark" data-attribute="theme">
-    <button class="engineering-toggle" id="engineering-theme-toggle" type="button" aria-label="Switch to light mode" aria-pressed="false" title="Switch to light mode">
-      <span class="engineering-toggle__label">Light mode</span>
+  <div class="engineering-shell" data-theme="${defaultTheme}" data-default-theme="${defaultTheme}" data-attribute="theme">
+    <button class="engineering-toggle" id="engineering-theme-toggle" type="button" aria-label="${aria}" aria-pressed="${isLight ? "true" : "false"}" title="${aria}">
+      <span class="engineering-toggle__label">${label}</span>
     </button>
   </div>
 `;
@@ -15,6 +18,16 @@ export function engineeringProgressMarkup(): string {
   </div>
   <button class="engineering-slide-cue engineering-slide-cue--previous" data-slide-cue-previous type="button" aria-label="Previous slide" hidden>&lsaquo;</button>
   <button class="engineering-slide-cue engineering-slide-cue--next" data-slide-cue-next type="button" aria-label="Next slide" hidden>&rsaquo;</button>
+  <aside class="silmaril-presenter-panel" id="silmaril-presenter-panel" aria-label="Presenter notes" hidden>
+    <div class="silmaril-presenter-header">
+      <strong class="silmaril-presenter-slide-label" data-presenter-slide>Overview</strong>
+      <span class="silmaril-presenter-next" data-presenter-next></span>
+      <span class="silmaril-presenter-timer" data-presenter-timer>00:00</span>
+      <button type="button" class="silmaril-presenter-btn" data-presenter-reset>Reset</button>
+      <button type="button" class="silmaril-presenter-btn" data-presenter-close aria-label="Close presenter notes">Close (P)</button>
+    </div>
+    <div class="silmaril-presenter-notes" data-presenter-notes></div>
+  </aside>
 `;
 }
 
@@ -25,7 +38,7 @@ export const engineeringToggleScript = `
         var storageKey = 'silmaril-engineering-theme';
         var shell = document.querySelector('.engineering-shell');
         var toggle = document.getElementById('engineering-theme-toggle');
-        var cards = Array.prototype.slice.call(document.querySelectorAll('.engineering-card'));
+        var cards = Array.prototype.slice.call(document.querySelectorAll('.engineering-card, .engineering-section'));
         if (shell && shell.parentElement !== document.body) {
           document.body.appendChild(shell);
         }
@@ -59,18 +72,22 @@ export const engineeringToggleScript = `
         } catch (error) {
           storedTheme = null;
         }
-        var activeTheme = storedTheme === 'light' || storedTheme === 'dark' ? storedTheme : 'dark';
+        var defaultTheme = shell && shell.getAttribute('data-default-theme') === 'light' ? 'light' : 'dark';
+        var activeTheme = storedTheme === 'light' || storedTheme === 'dark' ? storedTheme : defaultTheme;
         setTheme(activeTheme);
+        var toggleTheme = function () {
+          var nextTheme = shell && shell.getAttribute('data-theme') === 'light' ? 'dark' : 'light';
+          try {
+            window.localStorage.setItem(storageKey, nextTheme);
+          } catch (error) {
+            // Keep the toggle deterministic even when storage is unavailable.
+          }
+          setTheme(nextTheme);
+        };
+        window.__silmarilControls = window.__silmarilControls || {};
+        window.__silmarilControls.toggleTheme = toggleTheme;
         if (toggle) {
-          toggle.addEventListener('click', function () {
-            var nextTheme = shell && shell.getAttribute('data-theme') === 'light' ? 'dark' : 'light';
-            try {
-              window.localStorage.setItem(storageKey, nextTheme);
-            } catch (error) {
-              // Keep the toggle deterministic even when storage is unavailable.
-            }
-            setTheme(nextTheme);
-          });
+          toggle.addEventListener('click', toggleTheme);
         }
       };
       if (document.readyState === 'loading') {
@@ -245,6 +262,99 @@ export const engineeringNavigationScript = `
           slide.setAttribute('role', 'button');
           slide.setAttribute('tabindex', '0');
         });
+        var presenterPanel = document.getElementById('silmaril-presenter-panel');
+        if (presenterPanel && presenterPanel.parentElement !== document.body) {
+          document.body.appendChild(presenterPanel);
+        }
+        var presenterSlide = presenterPanel ? presenterPanel.querySelector('[data-presenter-slide]') : null;
+        var presenterNext = presenterPanel ? presenterPanel.querySelector('[data-presenter-next]') : null;
+        var presenterNotes = presenterPanel ? presenterPanel.querySelector('[data-presenter-notes]') : null;
+        var presenterTimer = presenterPanel ? presenterPanel.querySelector('[data-presenter-timer]') : null;
+        var presenterReset = presenterPanel ? presenterPanel.querySelector('[data-presenter-reset]') : null;
+        var presenterClose = presenterPanel ? presenterPanel.querySelector('[data-presenter-close]') : null;
+        var presenterStartedAt = Date.now();
+        var presenterInterval = null;
+        var formatElapsed = function (ms) {
+          var totalSec = Math.max(0, Math.floor(ms / 1000));
+          var mins = String(Math.floor(totalSec / 60)).padStart(2, '0');
+          var secs = String(totalSec % 60).padStart(2, '0');
+          return mins + ':' + secs;
+        };
+        var updatePresenter = function () {
+          if (!presenterPanel || presenterPanel.hidden) {
+            return;
+          }
+          var active = document.querySelector('.step.active');
+          var activeIdx = slides.indexOf(active);
+          if (presenterSlide) {
+            var h2 = active ? active.querySelector('h2') : null;
+            presenterSlide.textContent = activeIdx >= 0
+              ? 'Slide ' + (activeIdx + 1) + '/' + slides.length + (h2 ? ' — ' + h2.textContent : '')
+              : 'Overview';
+          }
+          if (presenterNext) {
+            var nextSlide = activeIdx >= 0 && activeIdx + 1 < slides.length ? slides[activeIdx + 1] : null;
+            var nextTitle = nextSlide ? nextSlide.querySelector('h2') : null;
+            presenterNext.textContent = nextTitle ? 'Next: ' + nextTitle.textContent : '';
+          }
+          if (presenterNotes) {
+            var tmpl = active ? active.querySelector('template.silmaril-slide-notes') : null;
+            presenterNotes.innerHTML = tmpl ? tmpl.innerHTML : '<p class="silmaril-presenter-empty">No speaker notes for this slide.</p>';
+          }
+          if (presenterTimer) {
+            presenterTimer.textContent = formatElapsed(Date.now() - presenterStartedAt);
+          }
+        };
+        var togglePresenter = function () {
+          if (!presenterPanel) {
+            return;
+          }
+          presenterPanel.hidden = !presenterPanel.hidden;
+          if (!presenterPanel.hidden) {
+            updatePresenter();
+            if (!presenterInterval) {
+              presenterInterval = window.setInterval(function () {
+                if (presenterTimer && !presenterPanel.hidden) {
+                  presenterTimer.textContent = formatElapsed(Date.now() - presenterStartedAt);
+                }
+              }, 1000);
+            }
+          }
+        };
+        window.__silmarilControls = window.__silmarilControls || {};
+        window.__silmarilControls.togglePresenter = togglePresenter;
+        window.__silmarilControls.gotoOverview = function () {
+          if (typeof window.impress === 'function') {
+            window.impress().goto('overview');
+          }
+        };
+        if (presenterReset) {
+          presenterReset.addEventListener('click', function () {
+            presenterStartedAt = Date.now();
+            if (presenterTimer) {
+              presenterTimer.textContent = '00:00';
+            }
+          });
+        }
+        if (presenterClose) {
+          presenterClose.addEventListener('click', function () {
+            if (presenterPanel) {
+              presenterPanel.hidden = true;
+            }
+          });
+        }
+        window.addEventListener('keydown', function (event) {
+          var target = event.target;
+          var tag = target && target.tagName ? target.tagName.toLowerCase() : '';
+          if (tag === 'input' || tag === 'textarea' || (target && target.isContentEditable)) {
+            return;
+          }
+          if ((event.key === 'p' || event.key === 'P') && !event.ctrlKey && !event.metaKey && !event.altKey) {
+            event.preventDefault();
+            togglePresenter();
+          }
+        });
+        document.addEventListener('impress:stepenter', updatePresenter);
         document.addEventListener('click', openBoardStep);
         document.addEventListener('keydown', openBoardStep);
         document.addEventListener('impress:stepenter', updateProgress);

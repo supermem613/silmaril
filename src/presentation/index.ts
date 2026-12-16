@@ -16,6 +16,7 @@ export interface PresentationSlide {
   readonly kind?: "content" | "section";
   readonly content?: string;
   readonly subtitle?: string;
+  readonly notes?: string;
 }
 
 export interface PresentationOptions {
@@ -25,6 +26,7 @@ export interface PresentationOptions {
     readonly left?: string;
     readonly right?: string;
   };
+  readonly defaultTheme?: "dark" | "light";
   readonly version?: string;
   readonly repositoryUrl?: string;
   readonly liveReload?: boolean;
@@ -142,29 +144,35 @@ export function buildPresentation(
       </div>
       ${buildSignature(options.version, options.repositoryUrl)}
   `;
+  const defaultTheme = options.defaultTheme === "light" ? "light" : "dark";
   const steps: TemplateStep[] = [
     createOverviewStep(placements, overviewContent, Boolean(options.documentSubtitle)),
-    ...slides.map((slide, index) => ({
-      id: slide.id,
-      x: placements[index].x,
-      y: placements[index].y,
-      z: 0,
-      content: slide.kind === "section" ? `
-        <div class="engineering-section" data-theme="dark">
+    ...slides.map((slide, index) => {
+      const notesTemplate = slide.notes
+        ? `\n        <template class="silmaril-slide-notes">${slide.notes}</template>`
+        : "";
+      return {
+        id: slide.id,
+        x: placements[index].x,
+        y: placements[index].y,
+        z: 0,
+        content: slide.kind === "section" ? `
+        <div class="engineering-section" data-theme="${defaultTheme}">
           <h2>${escapeHtml(slide.title)}</h2>${slide.subtitle ? `
           <p class="engineering-section__subtitle">${escapeSubtitle(slide.subtitle)}</p>` : ""}
-        </div>
+        </div>${notesTemplate}
       ` : `
-        <div class="engineering-card" data-theme="dark">
+        <div class="engineering-card" data-theme="${defaultTheme}">
           <h2>${escapeHtml(slide.title)}</h2>
           <div class="engineering-card__content" data-slide-content>${slide.content ?? ""}</div>
-        </div>
+        </div>${notesTemplate}
       `,
-    })),
+      };
+    }),
   ];
   const liveReloadBlock = options.liveReload ? engineeringLiveReloadScript : "";
   const footerMarkup = buildFooterMarkup(options.documentFooter);
-  const scenery = `${footerMarkup}${engineeringToggleMarkup()}${engineeringProgressMarkup()}${liveReloadBlock}${engineeringToggleScript}${engineeringNavigationScript}${engineeringFitScript}`;
+  const scenery = `${footerMarkup}${engineeringToggleMarkup(defaultTheme)}${engineeringProgressMarkup()}${liveReloadBlock}${engineeringToggleScript}${engineeringNavigationScript}${engineeringFitScript}`;
 
   return renderTemplate({
     title: options.documentTitle,

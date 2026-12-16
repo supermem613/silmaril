@@ -1,14 +1,19 @@
 import { spawn } from "node:child_process";
 import { createServer, type Server, type ServerResponse } from "node:http";
-import { readFileSync, unwatchFile, watchFile } from "node:fs";
+import { existsSync, readFileSync, unwatchFile, watchFile } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { emitJsonFailure, emitJsonSuccess } from "../output.js";
+import { resolveAssetInDirectories } from "../pipeline/inline.js";
+import { parseFrontmatter } from "../pipeline/parse.js";
 import { renderPresentationFromMarkdownAsync } from "../pipeline/renderFile.js";
+import type { PresentationTheme } from "../pipeline/types.js";
 
 export type ServeOptions = {
   port?: number;
   open?: boolean;
+  theme?: PresentationTheme;
+  assetDir?: string[];
 };
 
 export type OpenUrl = (url: string) => void;
@@ -32,6 +37,8 @@ export interface ServeServerOptions {
   readonly version?: string;
   readonly repositoryUrl?: string;
   readonly watchInterval?: number;
+  readonly theme?: PresentationTheme;
+  readonly assetDirs?: readonly string[];
 }
 
 export interface ServeServerHandle {
@@ -52,12 +59,51 @@ function launchDefaultBrowser(url: string): void {
   child.unref();
 }
 
+export function extractLocalImagePaths(
+  markdown: string,
+  baseDir: string,
+  assetDirs: readonly string[] = [],
+): Set<string> {
+  const { frontmatter } = parseFrontmatter(markdown);
+  const frontmatterAssetDirs = (frontmatter.assets ?? []).map((dir) =>
+    isAbsolute(dir) ? dir : resolve(baseDir, dir),
+  );
+  const combinedAssetDirs = [...assetDirs, ...frontmatterAssetDirs];
+  const paths = new Set<string>();
+  const addRef = (raw: string): void => {
+    const trimmed = raw.trim().replace(/^<|>$/g, "").split("#")[0].split("?")[0];
+    if (!trimmed || (!/^[a-z]:[\\/]/i.test(trimmed) && /^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(trimmed))) {
+      return;
+    }
+    try {
+      const decoded = decodeURIComponent(trimmed);
+      const resolved = resolveAssetInDirectories(decoded, baseDir, combinedAssetDirs);
+      if (resolved && existsSync(resolved)) {
+        paths.add(resolved);
+      }
+    } catch {
+      // Ignore malformed URI sequences during asset watch discovery.
+    }
+  };
+  for (const match of markdown.matchAll(/!\[[^\]]*\]\(([^)\s]+)/g)) {
+    addRef(match[1]);
+  }
+  for (const match of markdown.matchAll(/^\[[^\]]+\]:\s*(\S+)/gm)) {
+    addRef(match[1]);
+  }
+  for (const match of markdown.matchAll(/!\[\[([^|\]]+)(?:\|[^\]]+)?\]\]/g)) {
+    addRef(match[1]);
+  }
+  return paths;
+}
+
 /**
  * Builds the live-reload HTTP server without binding a port so tests can listen on an
  * ephemeral port. The caller owns `listen`.
  */
 export function createServeServer(input: string, options: ServeServerOptions = {}): ServeServerHandle {
   const inputPath = isAbsolute(input) ? input : resolve(process.cwd(), input);
+  const inputDir = dirname(inputPath);
   const watchInterval = options.watchInterval ?? 250;
 
   // Mirror of the on-disk source so the file watcher only broadcasts a reload when the
@@ -65,10 +111,30 @@ export function createServeServer(input: string, options: ServeServerOptions = {
   let lastKnownContent = readFileSync(inputPath, "utf8");
 
   const liveReloadClients = new Set<ServerResponse>();
+  const watchedAssets = new Map<string, () => void>();
 
   const broadcastReload = (): void => {
     for (const client of liveReloadClients) {
       client.write("data: reload\n\n");
+    }
+  };
+
+  const syncAssetWatchers = (markdown: string): void => {
+    const desired = extractLocalImagePaths(markdown, inputDir, options.assetDirs);
+    for (const [assetPath, listener] of watchedAssets) {
+      if (!desired.has(assetPath)) {
+        unwatchFile(assetPath, listener);
+        watchedAssets.delete(assetPath);
+      }
+    }
+    for (const assetPath of desired) {
+      if (!watchedAssets.has(assetPath)) {
+        const listener = (): void => {
+          broadcastReload();
+        };
+        watchFile(assetPath, { interval: watchInterval }, listener);
+        watchedAssets.set(assetPath, listener);
+      }
     }
   };
 
@@ -81,16 +147,20 @@ export function createServeServer(input: string, options: ServeServerOptions = {
     }
     if (current !== lastKnownContent) {
       lastKnownContent = current;
+      syncAssetWatchers(current);
       broadcastReload();
     }
   };
   watchFile(inputPath, { interval: watchInterval }, watchListener);
+  syncAssetWatchers(lastKnownContent);
 
   const renderPage = async (): Promise<string> => {
     const { html } = await renderPresentationFromMarkdownAsync(lastKnownContent, inputPath, {
       version: options.version,
       repositoryUrl: options.repositoryUrl,
       liveReload: true,
+      theme: options.theme,
+      assetDirs: options.assetDirs,
     });
     return html;
   };
@@ -133,6 +203,10 @@ export function createServeServer(input: string, options: ServeServerOptions = {
 
   const close = async (): Promise<void> => {
     unwatchFile(inputPath, watchListener);
+    for (const [assetPath, listener] of watchedAssets) {
+      unwatchFile(assetPath, listener);
+    }
+    watchedAssets.clear();
     for (const client of liveReloadClients) {
       client.end();
     }
@@ -151,9 +225,12 @@ export async function serveCommand(input: string, opts: ServeOptions, deps: Serv
 
   let handle: ServeServerHandle;
   try {
+    const assetDirs = (opts.assetDir ?? []).map((dir) => (isAbsolute(dir) ? dir : resolve(process.cwd(), dir)));
     handle = createServeServer(input, {
       version: PACKAGE_VERSION,
       repositoryUrl: PACKAGE_REPOSITORY_URL,
+      theme: opts.theme,
+      assetDirs,
     });
   } catch (error) {
     emitJsonFailure("serve", "serve-failed", error instanceof Error ? error.message : String(error));

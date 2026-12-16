@@ -1,6 +1,7 @@
 export type MarkdownSegment =
   | { type: "text"; content: string }
-  | { type: "columns"; content: string[] };
+  | { type: "columns"; content: string[] }
+  | { type: "grid"; columns: number; content: string[] };
 
 type FenceState = {
   inFence: boolean;
@@ -106,7 +107,10 @@ export function parseMarkdownSegments(markdown: string): MarkdownSegment[] {
         continue;
       }
 
-      if (line === ":::columns") {
+      const gridOpening = line.match(/^:::grid(?:\s+([2-4]))?\s*$/);
+      if (line === ":::columns" || gridOpening) {
+        const isGrid = Boolean(gridOpening);
+        const requestedCols = gridOpening?.[1] ? Number.parseInt(gridOpening[1], 10) : 0;
         flushBuffer();
         const bodyLines: string[] = [];
         index += 1;
@@ -139,7 +143,13 @@ export function parseMarkdownSegments(markdown: string): MarkdownSegment[] {
           index += 1;
         }
 
-        segments.push({ type: "columns", content: splitColumnsBody(bodyLines.join("\n")) });
+        const cells = splitColumnsBody(bodyLines.join("\n"));
+        if (isGrid) {
+          const cols = requestedCols || (cells.length >= 3 ? 3 : Math.max(2, cells.length));
+          segments.push({ type: "grid", columns: cols, content: cells });
+        } else {
+          segments.push({ type: "columns", content: cells });
+        }
         if (!blockClosed) {
           break;
         }

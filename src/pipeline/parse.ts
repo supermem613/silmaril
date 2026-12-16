@@ -1,13 +1,151 @@
-import type { BoardIR, SlideIR } from "./types.js";
+import { parse as parseYaml } from "yaml";
+import type { BoardIR, PresentationTheme, SlideIR } from "./types.js";
+
+export interface FrontmatterData {
+  readonly theme?: PresentationTheme;
+  readonly title?: string;
+  readonly subtitle?: string;
+  readonly assets?: readonly string[];
+  readonly footer?: {
+    readonly left?: string;
+    readonly right?: string;
+  };
+}
+
+function asNonEmptyString(value: unknown): string | undefined {
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : undefined;
+  }
+  return undefined;
+}
+
+const FRONTMATTER_OPEN_RE = /^---[ \t]*$/;
+const FRONTMATTER_CLOSE_RE = /^(?:---|\.\.\.)[ \t]*$/;
+
+export function parseFrontmatter(markdown: string): { frontmatter: FrontmatterData; bodyStartLine: number } {
+  const lines = markdown.split(/\r?\n/);
+  if (lines.length < 3 || !FRONTMATTER_OPEN_RE.test(lines[0])) {
+    return { frontmatter: {}, bodyStartLine: 0 };
+  }
+
+  let endIndex = -1;
+  for (let index = 1; index < lines.length; index += 1) {
+    if (FRONTMATTER_CLOSE_RE.test(lines[index])) {
+      endIndex = index;
+      break;
+    }
+  }
+  if (endIndex === -1) {
+    return { frontmatter: {}, bodyStartLine: 0 };
+  }
+
+  const yamlSource = lines.slice(1, endIndex).join("\n");
+  let parsed: unknown;
+  try {
+    parsed = parseYaml(yamlSource);
+  } catch (error) {
+    throw new Error(
+      `Invalid YAML frontmatter: ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error },
+    );
+  }
+
+  if (parsed === null || parsed === undefined) {
+    return { frontmatter: {}, bodyStartLine: endIndex + 1 };
+  }
+  if (typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("Invalid YAML frontmatter: expected a key-value mapping.");
+  }
+
+  const record = parsed as Record<string, unknown>;
+  const lookup = new Map<string, unknown>();
+  for (const [key, value] of Object.entries(record)) {
+    lookup.set(key.toLowerCase(), value);
+  }
+
+  let theme: PresentationTheme | undefined;
+  const rawTheme = asNonEmptyString(lookup.get("theme"));
+  if (rawTheme) {
+    const normalized = rawTheme.toLowerCase();
+    if (normalized === "dark" || normalized === "light") {
+      theme = normalized;
+    }
+  }
+
+  const title = asNonEmptyString(lookup.get("title"));
+  const subtitle = asNonEmptyString(lookup.get("subtitle"));
+
+  const assets: string[] = [];
+  const rawAssets = lookup.get("assets");
+  if (typeof rawAssets === "string") {
+    const cleaned = asNonEmptyString(rawAssets);
+    if (cleaned) {
+      assets.push(cleaned);
+    }
+  } else if (Array.isArray(rawAssets)) {
+    for (const item of rawAssets) {
+      const cleaned = asNonEmptyString(item);
+      if (cleaned) {
+        assets.push(cleaned);
+      }
+    }
+  }
+
+  const footer: { left?: string; right?: string } = {};
+  const rawFooter = lookup.get("footer");
+  if (rawFooter && typeof rawFooter === "object" && !Array.isArray(rawFooter)) {
+    const footerRecord = rawFooter as Record<string, unknown>;
+    const left = asNonEmptyString(footerRecord.left);
+    const right = asNonEmptyString(footerRecord.right);
+    if (left) {
+      footer.left = left;
+    }
+    if (right) {
+      footer.right = right;
+    }
+  }
+  const footerLeft = asNonEmptyString(lookup.get("footer-left"));
+  const footerRight = asNonEmptyString(lookup.get("footer-right"));
+  if (footerLeft) {
+    footer.left = footerLeft;
+  }
+  if (footerRight) {
+    footer.right = footerRight;
+  }
+
+  return {
+    frontmatter: {
+      ...(theme ? { theme } : {}),
+      ...(title ? { title } : {}),
+      ...(subtitle ? { subtitle } : {}),
+      ...(assets.length > 0 ? { assets } : {}),
+      ...(footer.left || footer.right ? { footer } : {}),
+    },
+    bodyStartLine: endIndex + 1,
+  };
+}
 
 export function parseBoard(markdown: string, fallbackTitle = "Presentation"): BoardIR {
-  const title = parseTitle(markdown) ?? fallbackTitle;
+  const { frontmatter, bodyStartLine } = parseFrontmatter(markdown);
+  const bodyMarkdown = bodyStartLine > 0 ? markdown.split(/\r?\n/).slice(bodyStartLine).join("\n") : markdown;
+  const title = parseTitle(bodyMarkdown) ?? frontmatter.title ?? fallbackTitle;
+  const blockFooter = parseFooter(bodyMarkdown);
+  const mergedFooter = (blockFooter || frontmatter.footer)
+    ? {
+      left: blockFooter?.left ?? frontmatter.footer?.left,
+      right: blockFooter?.right ?? frontmatter.footer?.right,
+    }
+    : undefined;
+
   return {
     id: slugify(title),
     rawMarkdown: markdown,
     title,
-    subtitle: parseSubtitle(markdown),
-    footer: parseFooter(markdown),
+    subtitle: parseSubtitle(bodyMarkdown) ?? frontmatter.subtitle,
+    ...(frontmatter.theme ? { theme: frontmatter.theme } : {}),
+    ...(frontmatter.assets ? { assets: [...frontmatter.assets] } : {}),
+    footer: mergedFooter,
     slides: parseSlides(markdown),
   };
 }
@@ -68,7 +206,7 @@ function parseSubtitle(markdown: string): string | undefined {
   const firstRaw = preamble[start];
   const first = firstRaw.trim();
   if (
-    /^(?:>|[-+*]\s|#{1,6}\s|```|~~~| {4}\S|<!--)/.test(first)
+    /^(?:>|[-+*]\s|#{1,6}\s|```|~~~| {4}\S|<!--|\[[^\]]+\]:\s)/.test(first)
     || /^:::\S*/.test(first)
     || /^ {4}\S/.test(firstRaw)
     || /^(?:[*_-]\s*){3,}$/.test(first)
@@ -82,7 +220,7 @@ function parseSubtitle(markdown: string): string | undefined {
     if (line.trim() === "") {
       break;
     }
-    if (/^(?:>|[-+*]\s|#{1,6}\s|```|~~~| {4}\S|<!--)/.test(line.trim()) || /^:::\S*/.test(line.trim())) {
+    if (/^(?:>|[-+*]\s|#{1,6}\s|```|~~~| {4}\S|<!--|\[[^\]]+\]:\s)/.test(line.trim()) || /^:::\S*/.test(line.trim())) {
       break;
     }
     paragraph.push(line);
@@ -235,12 +373,13 @@ export interface SlideRange {
 // board and the in-place editor write-back derive slide ids and boundaries from
 // here so a slide id always maps back to the same source region.
 export function slideRanges(markdown: string): SlideRange[] {
+  const { bodyStartLine } = parseFrontmatter(markdown);
   const lines = markdown.split(/\r?\n/);
   const headings: Array<{ index: number; title: string }> = [];
   let inFence = false;
   let fenceCharacter: string | null = null;
 
-  for (let index = 0; index < lines.length; index += 1) {
+  for (let index = bodyStartLine; index < lines.length; index += 1) {
     const line = lines[index];
     const fence = line.trim().match(/^(`{3,}|~{3,})/);
     if (fence) {
@@ -285,10 +424,81 @@ export function slideRanges(markdown: string): SlideRange[] {
   });
 }
 
+function extractSpeakerNotes(body: string): { body: string; notes?: string } {
+  const lines = body.split(/\r?\n/);
+  const kept: string[] = [];
+  const notesParts: string[] = [];
+  let inFence = false;
+  let fenceCharacter: string | null = null;
+  let inNotes = false;
+  let currentNotes: string[] = [];
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    const fence = trimmed.match(/^(`{3,}|~{3,})/);
+    if (fence) {
+      const character = fence[1][0];
+      if (!inFence) {
+        inFence = true;
+        fenceCharacter = character;
+      } else if (fenceCharacter === character) {
+        inFence = false;
+        fenceCharacter = null;
+      }
+      if (inNotes) {
+        currentNotes.push(line);
+      } else {
+        kept.push(line);
+      }
+      continue;
+    }
+
+    if (inFence) {
+      if (inNotes) {
+        currentNotes.push(line);
+      } else {
+        kept.push(line);
+      }
+      continue;
+    }
+
+    if (!inNotes && trimmed === ":::notes") {
+      inNotes = true;
+      currentNotes = [];
+      continue;
+    }
+
+    if (inNotes && /^:::\s*$/.test(trimmed)) {
+      const text = currentNotes.join("\n").trim();
+      if (text) {
+        notesParts.push(text);
+      }
+      inNotes = false;
+      currentNotes = [];
+      continue;
+    }
+
+    if (inNotes) {
+      currentNotes.push(line);
+    } else {
+      kept.push(line);
+    }
+  }
+
+  if (inNotes) {
+    throw new Error("unterminated notes block");
+  }
+
+  const cleanedBody = kept.join("\n").replace(/\n+$/, "");
+  const notes = notesParts.length > 0 ? notesParts.join("\n\n") : undefined;
+  return { body: cleanedBody, ...(notes ? { notes } : {}) };
+}
+
 function parseSlides(markdown: string): SlideIR[] {
   const lines = markdown.split(/\r?\n/);
   return slideRanges(markdown).map((range) => {
-    const body = lines.slice(range.bodyStart, range.regionEnd).join("\n").replace(/\n+$/, "");
+    const rawBody = lines.slice(range.bodyStart, range.regionEnd).join("\n").replace(/\n+$/, "");
+    const { body, notes } = extractSpeakerNotes(rawBody);
     const section = parseSectionBlock(body);
     if (section) {
       return {
@@ -297,6 +507,7 @@ function parseSlides(markdown: string): SlideIR[] {
         body: "",
         kind: "section",
         ...(section.subtitle ? { subtitle: section.subtitle } : {}),
+        ...(notes ? { notes } : {}),
       };
     }
     return {
@@ -304,6 +515,7 @@ function parseSlides(markdown: string): SlideIR[] {
       title: range.title,
       body,
       kind: "content",
+      ...(notes ? { notes } : {}),
     };
   });
 }

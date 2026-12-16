@@ -1,4 +1,5 @@
 import { emitJsonFailure, emitJsonSuccess } from "../output.js";
+import { findMermaidBrowser } from "../pipeline/mermaidReal.js";
 
 // CheckResult shape is the convention across rotunda/reflux/kash/sp-tools.
 // Keep it stable: tooling and `--json` consumers depend on it.
@@ -22,11 +23,27 @@ function checkNode(): CheckResult {
   return { name: "node", ok: true, detail: `Node ${process.versions.node}` };
 }
 
-async function runChecks(): Promise<CheckResult[]> {
+async function checkBrowser(): Promise<CheckResult> {
+  const selection = await findMermaidBrowser();
+  if (!selection) {
+    return {
+      name: "browser",
+      ok: false,
+      detail: "No Chromium, Chrome, or Edge browser found for Mermaid rendering and PDF export",
+      hint: "Run `npx playwright-core install chromium` or install Microsoft Edge / Google Chrome",
+    };
+  }
+  return {
+    name: "browser",
+    ok: true,
+    detail: `${selection.browserSource}: ${selection.executablePath}`,
+  };
+}
+
+export async function runChecks(): Promise<CheckResult[]> {
   return [
     checkNode(),
-    // Add more checks here. Pattern: each check is a pure function returning
-    // CheckResult. Failures should always carry a `hint` with remediation.
+    await checkBrowser(),
   ];
 }
 

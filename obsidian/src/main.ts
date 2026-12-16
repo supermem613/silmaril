@@ -1,8 +1,22 @@
-import { FileSystemAdapter, MarkdownView, Notice, Plugin } from 'obsidian';
+import { FileSystemAdapter, MarkdownView, Notice, Plugin, type Editor } from 'obsidian';
 import { writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { SILMARIL_VIEW_TYPE, SilmarilDeckView } from './deckView.js';
+import {
+  applyEmbeddedReferenceToEditor,
+  blobToImageDataUri,
+  embedAllImagesInActiveNote,
+  EmbedImageModal,
+} from './embedImage.js';
 import { createWikiImageResolver, renderStandaloneDeck } from './renderAdapter.js';
+import {
+  DEFAULT_SETTINGS,
+  normalizeSettings,
+  parseAssetDirList,
+  SilmarilSettingTab,
+  type SilmarilSettings,
+} from './settings.js';
+import { insertSnippetIntoEditor, SILMARIL_SNIPPETS } from './snippets.js';
 
 interface ElectronSaveDialog {
   showSaveDialog(options: {
@@ -32,19 +46,46 @@ function getElectronSaveDialog(): ElectronSaveDialog | null {
 
 export default class SilmarilPlugin extends Plugin {
   private sourceView: MarkdownView | null = null;
+  settings: SilmarilSettings = { ...DEFAULT_SETTINGS };
 
   async onload(): Promise<void> {
+    await this.loadSettings();
     this.captureActiveMarkdownView();
     this.registerEvent(
       this.app.workspace.on('active-leaf-change', () =>
         this.captureActiveMarkdownView(),
       ),
     );
+    this.registerEvent(
+      this.app.workspace.on('editor-paste', (evt: ClipboardEvent, editor: Editor) => {
+        if (!this.settings.autoEmbedPastedImages) {
+          return;
+        }
+        const imageItem = Array.from(evt.clipboardData?.items ?? []).find((item) =>
+          item.type.startsWith('image/'),
+        );
+        const file = imageItem?.getAsFile();
+        if (!file) {
+          return;
+        }
+        evt.preventDefault();
+        void this.embedBlobIntoEditor(editor, file, file.name || 'pasted-image.png');
+      }),
+    );
 
     this.registerView(
       SILMARIL_VIEW_TYPE,
-      (leaf) => new SilmarilDeckView(leaf, () => this.sourceView),
+      (leaf) =>
+        new SilmarilDeckView(leaf, () => this.sourceView, {
+          getSettings: () => this.settings,
+          onPublish: () => this.publishHtml(),
+          onEmbedImage: () => this.openEmbedImageModal(),
+        }),
     );
+
+    if (typeof this.addSettingTab === 'function') {
+      this.addSettingTab(new SilmarilSettingTab(this.app, this));
+    }
 
     this.addCommand({
       id: 'open-silmaril-preview',
@@ -60,11 +101,64 @@ export default class SilmarilPlugin extends Plugin {
       },
     });
 
+    this.addCommand({
+      id: 'embed-silmaril-image',
+      name: 'Embed image (file or URL)...',
+      callback: () => this.openEmbedImageModal(),
+    });
+
+    this.addCommand({
+      id: 'embed-all-silmaril-images',
+      name: 'Embed all images in note',
+      callback: () => {
+        void this.embedAllImages();
+      },
+    });
+
+    this.addCommand({
+      id: 'paste-embedded-silmaril-image',
+      name: 'Paste clipboard image as embedded reference',
+      editorCallback: (editor) => {
+        void this.pasteClipboardImageAsEmbedded(editor);
+      },
+    });
+
+    for (const snippet of SILMARIL_SNIPPETS) {
+      this.addCommand({
+        id: snippet.commandId,
+        name: snippet.name,
+        editorCallback: (editor) => {
+          insertSnippetIntoEditor(editor, snippet);
+        },
+      });
+    }
+
     this.addRibbonIcon(
       'presentation',
       'Open Silmaril preview',
       () => this.activateView(),
     );
+  }
+
+  async loadSettings(): Promise<void> {
+    if (typeof this.loadData !== 'function') {
+      this.settings = { ...DEFAULT_SETTINGS };
+      return;
+    }
+    const stored = (await this.loadData()) as Partial<SilmarilSettings> | null | undefined;
+    this.settings = normalizeSettings(stored);
+  }
+
+  async saveSettings(): Promise<void> {
+    this.settings = normalizeSettings(this.settings);
+    if (typeof this.saveData === 'function') {
+      await this.saveData(this.settings);
+    }
+    for (const leaf of this.app.workspace.getLeavesOfType(SILMARIL_VIEW_TYPE)) {
+      if (leaf.view instanceof SilmarilDeckView) {
+        leaf.view.refreshNow();
+      }
+    }
   }
 
   onunload(): void {
@@ -94,6 +188,85 @@ export default class SilmarilPlugin extends Plugin {
     }
   }
 
+  private openEmbedImageModal(): void {
+    this.captureActiveMarkdownView();
+    const view = this.sourceView;
+    if (view === null) {
+      new Notice('Silmaril: open a Markdown note before embedding an image.');
+      return;
+    }
+    new EmbedImageModal(
+      this.app,
+      view,
+      parseAssetDirList(this.settings.assetDirs),
+    ).open();
+  }
+
+  private async embedAllImages(): Promise<void> {
+    this.captureActiveMarkdownView();
+    const view = this.sourceView;
+    if (view === null) {
+      new Notice('Silmaril: open a Markdown note before embedding images.');
+      return;
+    }
+    try {
+      const result = await embedAllImagesInActiveNote(
+        this.app,
+        view,
+        parseAssetDirList(this.settings.assetDirs),
+      );
+      new Notice(
+        `Silmaril: embedded ${result.embeddedCount} image(s) (${result.skippedCount} already embedded).`,
+      );
+    } catch (error) {
+      new Notice(
+        `Silmaril embed failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+
+  private async pasteClipboardImageAsEmbedded(editor: Editor): Promise<void> {
+    try {
+      if (typeof navigator === 'undefined' || !navigator.clipboard?.read) {
+        throw new Error('Clipboard image read is unavailable in this environment.');
+      }
+      const items = await navigator.clipboard.read();
+      for (const item of items) {
+        const imageType = item.types.find((type) => type.startsWith('image/'));
+        if (imageType) {
+          const blob = await item.getType(imageType);
+          await this.embedBlobIntoEditor(editor, blob, 'clipboard-image.png');
+          return;
+        }
+      }
+      new Notice('Silmaril: no image found on the clipboard.');
+    } catch (error) {
+      new Notice(
+        `Silmaril clipboard embed failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+
+  private async embedBlobIntoEditor(
+    editor: Editor,
+    blob: Blob,
+    name: string,
+  ): Promise<void> {
+    try {
+      const dataUri = await blobToImageDataUri(blob, name);
+      const inserted = applyEmbeddedReferenceToEditor(editor, {
+        dataUri,
+        alt: name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' '),
+        id: name.replace(/\.[^.]+$/, ''),
+      });
+      new Notice(`Silmaril embedded ${inserted.inlineTag}`);
+    } catch (error) {
+      new Notice(
+        `Silmaril image embed failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+
   private async publishHtml(): Promise<void> {
     this.captureActiveMarkdownView();
     const view = this.sourceView;
@@ -111,7 +284,13 @@ export default class SilmarilPlugin extends Plugin {
     try {
       const sourcePath = adapter.getFullPath(view.file.path);
       const resolveWikiImage = createWikiImageResolver(this.app.metadataCache, adapter, view.file.path);
-      const { html } = await renderStandaloneDeck(view.editor.getValue(), sourcePath, resolveWikiImage);
+      const assetDirs = parseAssetDirList(this.settings.assetDirs).map((dir) =>
+        typeof adapter.getBasePath === 'function' ? resolve(adapter.getBasePath(), dir) : dir,
+      );
+      const { html } = await renderStandaloneDeck(view.editor.getValue(), sourcePath, resolveWikiImage, {
+        theme: this.settings.defaultTheme === 'deck' ? undefined : this.settings.defaultTheme,
+        assetDirs,
+      });
 
       const defaultName = `${view.file.basename}.html`;
       const savedPath = await this.writePublishedDeck(

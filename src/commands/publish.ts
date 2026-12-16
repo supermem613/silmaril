@@ -6,9 +6,13 @@ import { fileURLToPath } from "node:url";
 import { emitJsonFailure, emitJsonSuccess } from "../output.js";
 import { renderPresentationFromMarkdownAsync } from "../pipeline/renderFile.js";
 
+import type { PresentationTheme } from "../pipeline/types.js";
+
 export type PublishOptions = {
   out?: string;
   open?: boolean;
+  theme?: PresentationTheme;
+  assetDir?: string[];
 };
 
 export type OpenOutput = (outputPath: string) => void;
@@ -59,9 +63,12 @@ export async function publishCommand(input: string, opts: PublishOptions, deps: 
     const outputPath = opts.out
       ? (isAbsolute(opts.out) ? opts.out : resolve(process.cwd(), opts.out))
       : defaultOutputPath(inputPath);
+    const assetDirs = (opts.assetDir ?? []).map((dir) => (isAbsolute(dir) ? dir : resolve(process.cwd(), dir)));
     const { html, slideCount } = await renderPresentationFromMarkdownAsync(readFileSync(inputPath, "utf8"), inputPath, {
       version: PACKAGE_VERSION,
       repositoryUrl: PACKAGE_REPOSITORY_URL,
+      theme: opts.theme,
+      assetDirs,
     });
 
     mkdirSync(dirname(outputPath), { recursive: true });

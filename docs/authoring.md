@@ -25,7 +25,8 @@ flowchart LR
 
 ## Structure
 
-- Use one optional `#` heading for the presentation title.
+- Optional YAML frontmatter at the top of the file can configure `theme` (`dark` or `light`), `title`, `subtitle`, `assets` (directory or list), and `footer` (`left` / `right`).
+- Use one optional `#` heading for the presentation title (overrides frontmatter `title`).
 - Put an optional subtitle paragraph directly below that title, before the first slide.
 - Use a `##` heading for every slide.
 - Put the slide body below its heading.
@@ -108,6 +109,63 @@ Right column body with its own Markdown, including nested lists and code blocks.
 ```
 
 Inside a `:::columns` block, a top-level `---` is a column divider rather than a thematic break or horizontal rule. Each column can contain recursive Markdown bodies, and the layout stacks on narrow screens and print output.
+
+### Multi-card grids (`:::grid`)
+
+Use `:::grid` (or `:::grid 2`, `:::grid 3`, `:::grid 4`) with `---` card dividers for responsive card grids:
+
+```markdown
+:::grid 3
+### Latency
+p99 under 40ms
+
+---
+
+### Availability
+99.99% multi-region
+
+---
+
+### Cost
+-32% YoY
+:::
+```
+
+### Speaker notes (`:::notes`)
+
+Add a `:::notes` block inside any slide (including section slides). Notes are hidden from the projected slide and shown inside the interactive presenter drawer when you press `P` (along with slide progress, next slide title, and an elapsed timer):
+
+```markdown
+## Rollout plan
+
+Phased traffic shift across regions.
+
+:::notes
+Remind the audience about the canary rollback window.
+:::
+```
+
+### Portable images, sizing, captions, and `silmaril embed`
+
+- **Self-contained Markdown (`silmaril embed`)**: Run `silmaril embed talk.md --in-place` (or `--out talk.portable.md`) to convert local, vault, and remote images into deduplicated reference-style `data:` URIs at the bottom of the Markdown file (`![Diagram][diagram]` + `[diagram]: data:image/png;base64,...`). Reference definitions placed anywhere at the bottom of the deck work across every slide.
+- **Asset folders & wikilinks**: Images resolve from the note directory, an adjacent `assets/` directory, any directories passed via `--asset-dir` or frontmatter `assets:`, and Obsidian-style `![[diagram.png|480]]` wikilinks.
+- **Sizing, alignment, and captions**: Use pipe hints inside alt text — `![Arch|480](img.png)`, `![Arch|480x300|right](img.png)`, or `![Arch|left](img.png)`. Adding a Markdown title wraps the image in a `<figure>` with `<figcaption>`: `![Arch|500](img.png "Request topology")`.
+
+### Inline SVG, theme-aware SVG, charts, callouts, and math
+
+- **Inline SVG blocks**: Write raw SVG inside a ```` ```svg ```` fence. Silmaril strips scripts, event handlers, `<foreignObject>`, and unsafe URLs before rendering inline in the slide DOM so `currentColor` and `var(--...)` adapt to dark and light themes automatically.
+- **Theme-aware SVG images**: Linked `.svg` files using `currentColor` or `var(--...)` (or marked with `![Diagram|inline](icon.svg)`) are sanitized and embedded directly into the slide DOM so they adapt when toggling theme.
+- **Declarative SVG charts**: Use a ```` ```chart ```` fence (`bar`, `hbar`, `line`, `pie`) with JSON or YAML-like `key: value` syntax to render crisp, theme-aware vector charts with zero external dependencies.
+- **Callouts**: GitHub/Obsidian callouts (`> [!NOTE]`, `> [!TIP]`, `> [!IMPORTANT]`, `> [!WARNING]`, `> [!CAUTION]`) render as styled semantic panels in dark and light themes.
+- **Math**: Inline `$...$`, display `$$...$$`, and ```` ```math ```` fences render offline via KaTeX native MathML (no external fonts or CDN required).
+
+### PDF export
+
+```sh
+node dist/cli.js export talk.md --pdf --out talk.pdf
+```
+
+`silmaril export --pdf` renders one landscape slide per page using `@media print` and your local headless Chromium/Edge/Chrome browser.
 
 ### Content fitting
 

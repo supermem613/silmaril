@@ -16,6 +16,6 @@ The output contains its styles, scripts, diagrams, and local images.
 
 Open on the full board, then use the arrow keys to focus each slide.
 
-## Edit in place
+## Edit with live reload
 
-Use the Markdown drawer for a live preview, then export the updated Markdown.
+Run `silmaril serve examples/silmaril-tour.md` and edit this Markdown file in your own editor.

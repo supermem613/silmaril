@@ -42,5 +42,5 @@ test("schema describes the complete publish input", () => {
   };
   const publish = schema.commands.find((command) => command.path[0] === "publish");
   assert.ok(publish);
-  assert.deepEqual(publish.input.flags.map((flag) => flag.name), ["--out", "--open"]);
+  assert.deepEqual(publish.input.flags.map((flag) => flag.name), ["--out", "--open", "--theme", "--asset-dir"]);
 });

@@ -22,3 +22,86 @@
   opacity: 0;
   pointer-events: none;
 }
+
+.silmaril-preview__error {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 20;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  background: var(--background-primary);
+  border-bottom: 2px solid var(--text-error, #ef4444);
+  color: var(--text-error, #ef4444);
+  font-size: 12.5px;
+  line-height: 1.45;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+}
+
+.silmaril-preview__error-text {
+  flex: 1;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.silmaril-preview__error-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.silmaril-embed-modal__title {
+  margin-top: 0;
+  margin-bottom: 6px;
+}
+
+.silmaril-embed-modal__hint {
+  margin-top: 0;
+  margin-bottom: 14px;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.silmaril-embed-modal__field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 12px;
+  flex: 1;
+}
+
+.silmaril-embed-modal__field label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-normal);
+}
+
+.silmaril-embed-modal__field input[type="text"] {
+  width: 100%;
+}
+
+.silmaril-embed-modal__row {
+  display: flex;
+  gap: 12px;
+}
+
+.silmaril-embed-modal__error {
+  margin: 4px 0 12px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: rgba(239, 68, 68, 0.12);
+  color: var(--text-error, #ef4444);
+  font-size: 12.5px;
+}
+
+.silmaril-embed-modal__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}

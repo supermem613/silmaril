@@ -63,13 +63,13 @@ Each footer side is optional and accepts one inline-Markdown line. It stays fixe
 
 ## Present
 
-Use the arrow keys to move between slides. Focused-slide mode shows only the active slide with quiet edge cues for available previous and next slides. The board shows `silmaril · <version>` in the lower-right corner.
+Use the arrow keys to move between slides, `P` to toggle the presenter notes drawer (with timer and next-slide preview), and the top-right toggle to switch dark and light themes. Focused-slide mode shows only the active slide with quiet edge cues for available previous and next slides. The board shows `silmaril · <version>` in the lower-right corner.
 
 Dense slides reduce font sizes and text spacing together until their content fits. Slides that already fit keep their normal sizes. If fixed content cannot fit, the card scrolls instead of silently cropping it.
 
 ## Edit with live reload
 
-Run `silmaril serve talk.md` to open the deck in a local server with live reload. Edit the Markdown in your own editor and the browser reloads on save, so the Markdown file stays the source of truth. Rendering is full fidelity, including Mermaid.
+Run `silmaril serve talk.md` to open the deck in a local server with live reload. Edit the Markdown or referenced local images in your own editor and the browser reloads on save, so the Markdown file stays the source of truth. Rendering is full fidelity, including Mermaid, inline SVG, SVG charts, callouts, and KaTeX math.
 
 Strong emphasis uses the same amber treatment across dark and light modes with WCAG AA contrast.
 
@@ -78,14 +78,16 @@ Strong emphasis uses the same amber treatment across dark and light modes with W
 | Command | Purpose |
 | --- | --- |
 | `silmaril publish <input>` | Publish a single-file HTML presentation |
-| `silmaril serve <input>` | Serve the deck locally with live reload and in-browser editing |
-| `silmaril doctor` | Verify the local environment |
+| `silmaril serve <input>` | Serve the deck locally with live reload |
+| `silmaril embed <input>` | Embed local/remote images as bottom-of-file reference data URIs |
+| `silmaril export <input>` | Export the presentation to a landscape PDF (`--pdf`) |
+| `silmaril doctor` | Verify the local environment and headless browser |
 | `silmaril schema` | Print the machine-readable command catalog |
 | `silmaril update` | Pull, install, and rebuild the checkout |
 
-`publish` accepts `--out <file>` and `--open`. Without `--out`, the HTML is written to the system temp directory. `serve` accepts `--port <port>` (default 5173) and `--open`.
+`publish` accepts `--out <file>` and `--open`, plus `--theme <dark|light>` and `--asset-dir <dir...>`. Without `--out`, the HTML is written to the system temp directory. `serve` accepts `--port <port>` (default 5173), `--open`, `--theme <dark|light>`, and `--asset-dir <dir...>`. `embed` accepts `--out <file>`, `--in-place`, and `--asset-dir <dir...>`. `export` requires `--pdf` and accepts `--out <file>`, `--theme <dark|light>`, and `--asset-dir <dir...>`.
 
-See [the authoring guide](docs/authoring.md) for supported Markdown and [the schema guide](docs/schema.md) for command output. The authoring guide also documents `:::columns` blocks for side-by-side authoring.
+See [the authoring guide](docs/authoring.md) for supported Markdown (including YAML frontmatter, `:::columns`, `:::grid`, `:::notes`, inline ```` ```svg ````, ```` ```chart ````, callouts, math, and image sizing/embedding) and [the schema guide](docs/schema.md) for command output.
 
 ## Use as a library
 

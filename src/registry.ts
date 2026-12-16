@@ -61,6 +61,8 @@ export const commandSpecs: CommandSpec[] = [
       flags: [
         { name: "--out", type: "string", summary: "Write the HTML to a file instead of the system temp directory." },
         { name: "--open", type: "boolean", summary: "Open the generated HTML in the default application." },
+        { name: "--theme", type: "string", summary: "Override initial deck theme (dark or light)." },
+        { name: "--asset-dir", type: "string", summary: "Additional directory to search for relative images and wikilinks." },
       ],
     },
     output: { documented: true, schema: "PublishResult", coverage: ["filesystem", "stdout", "stderr"] },
@@ -77,12 +79,49 @@ export const commandSpecs: CommandSpec[] = [
       flags: [
         { name: "--port", type: "string", summary: "Port to listen on. Defaults to 5173." },
         { name: "--open", type: "boolean", summary: "Open the presentation in the default browser." },
+        { name: "--theme", type: "string", summary: "Override initial deck theme (dark or light)." },
+        { name: "--asset-dir", type: "string", summary: "Additional directory to search for relative images and wikilinks." },
       ],
     },
     output: { documented: true, schema: "ServeResult", coverage: ["network", "stdout", "stderr"] },
     examples: ["serve slides.md", "serve slides.md --port 4000", "serve slides.md --open"],
     readmeSummary: "serve - Serve a Markdown presentation locally with live reload.",
     skillReferences: ["serve", "live-reload"],
+  },
+  {
+    path: ["embed"],
+    summary: "Embed referenced images as bottom-of-file Markdown reference data URIs.",
+    effect: "mutate-local",
+    input: {
+      positionals: ["input"],
+      flags: [
+        { name: "--out", type: "string", summary: "Write the self-contained Markdown to a new file." },
+        { name: "--in-place", type: "boolean", summary: "Rewrite the input Markdown file in place." },
+        { name: "--asset-dir", type: "string", summary: "Additional directory to search for relative images and wikilinks." },
+      ],
+    },
+    output: { documented: true, schema: "EmbedResult", coverage: ["filesystem", "stdout", "stderr"] },
+    examples: ["embed slides.md --in-place", "embed slides.md --out slides-portable.md"],
+    readmeSummary: "embed - Embed referenced images as bottom-of-file Markdown reference data URIs.",
+    skillReferences: ["embed", "images", "portable-markdown"],
+  },
+  {
+    path: ["export"],
+    summary: "Export a Markdown presentation as a slide-per-page PDF.",
+    effect: "mutate-local",
+    input: {
+      positionals: ["input"],
+      flags: [
+        { name: "--pdf", type: "boolean", summary: "Export as PDF (default)." },
+        { name: "--out", type: "string", summary: "Output PDF path (defaults to <input>.pdf)." },
+        { name: "--theme", type: "string", summary: "Override initial deck theme (dark or light)." },
+        { name: "--asset-dir", type: "string", summary: "Additional directory to search for relative images and wikilinks." },
+      ],
+    },
+    output: { documented: true, schema: "ExportPdfResult", coverage: ["filesystem", "stdout", "stderr"] },
+    examples: ["export slides.md --pdf", "export slides.md --out slides.pdf --theme light"],
+    readmeSummary: "export - Export a Markdown presentation as a slide-per-page PDF.",
+    skillReferences: ["export", "pdf", "print"],
   },
   {
     path: ["update"],
