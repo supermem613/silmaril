@@ -80,11 +80,29 @@ const previewBridgeScript = `
           postSlide('silmaril-preview-state');
         });
       }, { passive: true });
+      document.addEventListener('dblclick', function (event) {
+        var target = event.target;
+        if (!target || typeof target.closest !== 'function') {
+          return;
+        }
+        if (target.closest('button, a, input, textarea')) {
+          return;
+        }
+        if (target.closest('[data-slide-id]')) {
+          postSlide('silmaril-preview-jump-editor');
+        }
+      });
       window.addEventListener('message', function (event) {
         var data = event.data;
-        if (event.source !== window.parent
-          || !data
-          || data.type !== 'silmaril-preview-restore') {
+        if (event.source !== window.parent || !data || typeof data.type !== 'string') {
+          return;
+        }
+        if (data.type === 'silmaril-preview-overview') {
+          window.scrollTo({ top: 0, behavior: 'auto' });
+          announceReady();
+          return;
+        }
+        if (data.type !== 'silmaril-preview-restore') {
           return;
         }
         if (data.slideId === 'overview') {

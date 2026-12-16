@@ -7,7 +7,7 @@ import { exportPresentationPdf } from "../../src/commands/export.js";
 import { findMermaidBrowser } from "../../src/pipeline/mermaidReal.js";
 import { parseBoard, parseFrontmatter, slideRanges } from "../../src/pipeline/parse.js";
 import { render } from "../../src/pipeline/renderFile.js";
-import { engineeringTokensCss } from "../../src/presentation/tokens.css.js";
+import { engineeringPresentationCss } from "../../src/presentation/tokens.css.js";
 
 const TINY_PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
@@ -15,9 +15,9 @@ const TINY_PNG = Buffer.from(
 );
 
 test("D1: print CSS enforces slide-per-page landscape layout and hides presentation chrome", () => {
-  assert.match(engineeringTokensCss, /@media print\s*\{/);
-  assert.match(engineeringTokensCss, /page-break-after:\s*always\s*!important;/);
-  assert.match(engineeringTokensCss, /print-color-adjust:\s*exact\s*!important;/);
+  assert.match(engineeringPresentationCss, /@media print\s*\{/);
+  assert.match(engineeringPresentationCss, /page-break-after:\s*always\s*!important;/);
+  assert.match(engineeringPresentationCss, /print-color-adjust:\s*exact\s*!important;/);
 });
 
 test("D1: exportPresentationPdf writes a valid PDF when Chromium/Edge is installed", async (t) => {

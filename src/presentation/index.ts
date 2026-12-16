@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { renderTemplate, type TemplateStep } from "../pipeline/template.js";
 import { engineeringFitScript } from "./fit.js";
 import { engineeringLiveReloadScript } from "./livereload.js";
-import { engineeringFooterCss, engineeringSubtitleCss, engineeringTokensCss } from "./tokens.css.js";
+import { engineeringFooterCss, engineeringPresentationCss, engineeringSubtitleCss, engineeringTokensCss } from "./tokens.css.js";
 import {
   engineeringNavigationScript,
   engineeringProgressMarkup,
@@ -187,6 +187,7 @@ export function buildPresentation(
     bodyClass: "engineering-theme",
     viewport: "width=device-width, initial-scale=1",
     css: engineeringTokensCss
+      + engineeringPresentationCss
       + (options.documentSubtitle ? engineeringSubtitleCss : "")
       + (options.documentFooter ? engineeringFooterCss : ""),
     scenery,
