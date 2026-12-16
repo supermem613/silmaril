@@ -91,6 +91,8 @@ test('initializes the generated deck with an offline image through the productio
       document.body.append(iframe);
     }, transportUrl);
     const childFrame = await frameNavigation;
+    // framenavigated resolves at commit while the iframe is still loading; wait until inline scripts finish running impress().init().
+    await childFrame.waitForLoadState('domcontentloaded');
     const activeStep = await childFrame.evaluate(
       () => document.querySelector('.step.active')?.getAttribute('data-id') ?? null,
     );
