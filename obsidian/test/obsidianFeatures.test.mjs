@@ -144,13 +144,17 @@ test('E2: cursorLineForSlideId maps preview slide IDs back to exact Markdown hea
   assert.equal(mod.cursorLineForSlideId(md, 'nonexistent-slide'), null);
 });
 
-test('E3: SILMARIL_SNIPPETS covers all 6 authoring blocks and inserts cleanly at cursor', () => {
+test('E3: SILMARIL_SNIPPETS covers all 7 authoring blocks and inserts cleanly at cursor', () => {
   const ids = mod.SILMARIL_SNIPPETS.map((s) => s.id);
-  assert.deepEqual(ids, ['columns', 'section', 'grid', 'notes', 'svg', 'chart']);
+  assert.deepEqual(ids, ['columns', 'section', 'grid', 'notes', 'svg', 'chart', 'iso']);
 
   const editor = createMockEditor('## Slide\nIntro text', { line: 1, ch: 10 });
   mod.insertSnippetIntoEditor(editor, mod.SILMARIL_SNIPPETS.find((s) => s.id === 'chart'));
   assert.match(editor.getValue(), /Intro text\n\n```chart\ntype: bar/);
+
+  const isoEditor = createMockEditor('## Arch\nOverview', { line: 1, ch: 8 });
+  mod.insertSnippetIntoEditor(isoEditor, mod.SILMARIL_SNIPPETS.find((s) => s.id === 'iso'));
+  assert.match(isoEditor.getValue(), /Overview\n\n```iso\ntitle: Request path/);
 });
 
 test('E5/E6: normalizeSettings clamps debounce, defaults autoSaveBeforePreview to false, and parses asset dirs', () => {

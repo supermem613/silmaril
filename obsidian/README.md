@@ -65,7 +65,7 @@ deck.
 ## Authoring helpers, preview toolbar, and settings
 
 - **Preview pane toolbar**: Native pane header buttons jump to Overview, jump from the active slide back to its `## Heading` in the editor (you can also double-click any slide in the preview), toggle dark/light theme, toggle presenter notes, open the Embed Image modal, refresh, or publish HTML.
-- **Block insert commands**: Command palette actions insert `:::columns`, `:::section`, `:::grid`, `:::notes`, ```` ```svg ````, and ```` ```chart ```` blocks at the cursor.
+- **Block insert commands**: Command palette actions insert `:::columns`, `:::section`, `:::grid`, `:::notes`, ```` ```svg ````, ```` ```chart ````, and ```` ```iso ```` blocks at the cursor.
 - **Inline error banner**: Render errors display in a persistent, dismissible banner with a **Retry** button at the top of the preview pane and clear automatically on the next successful render.
 - **Settings tab**: Configure default theme (`deck` / `dark` / `light`), live preview debounce (ms), optional auto-save before preview (off by default), auto-embed pasted images, and extra asset directories.
 

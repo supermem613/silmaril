@@ -32,41 +32,7 @@ Silmaril supports:
 
 - **Structure**: `#` title, optional plain-text subtitle directly after `#`, optional document intro Markdown before the first `##` (`document` mode), and `##` slides or document sections.
 - **Directives**: `:::silmaril`, `:::section`, `:::footer left` / `:::footer right`, `:::columns` (with top-level `---` column dividers), `:::grid`, and `:::notes`.
-- **Markdown & visual blocks**: YAML frontmatter (`theme`, `title`, `subtitle`, `assets`, `footer`), paragraphs, sub-headings (`###`–`######`), blockquotes (`>`) and callouts (`> [!NOTE]`), lists, tables, horizontal rules, syntax-highlighted code, Mermaid diagrams, inline ```` ```svg ````, ```` ```chart ````, KaTeX math (`$...# Silmaril
-
-Silmaril is a deterministic Markdown pipeline for engineers: write headings, get a presentation or a single-page scrolling document.
-
-```markdown
-# Service rollout
-
-The plan for the final traffic cohort
-
-## Current state
-
-The new API serves 80% of traffic.
-
-## Next step
-
-Move the final cohort after the error budget review.
-```
-
-```sh
-npm install
-npm run build
-node dist/cli.js publish talk.md --out talk.html
-```
-
-The `#` heading is the output title. Each `##` heading starts a slide or a document section. If the title is omitted, Silmaril uses the Markdown filename. A presentation opens on the whole board; a document opens as a continuous scroll. Both work offline and contain their scripts, styles, local images, and Mermaid diagrams.
-
-## Authoring
-
-Without an output directive, Silmaril produces a presentation. Add `:::silmaril document` (closed with `:::`) in the title preamble to produce a continuous scrolling document instead, or use `:::silmaril presentation` to select a presentation explicitly.
-
-Silmaril supports:
-
-- **Structure**: `#` title, optional plain-text subtitle directly after `#`, optional document intro Markdown before the first `##` (`document` mode), and `##` slides or document sections.
-- **Directives**: `:::silmaril`, `:::section`, `:::footer left` / `:::footer right`, `:::columns` (with top-level `---` column dividers), `:::grid`, and `:::notes`.
- / `$...$`), strong emphasis (amber with WCAG AA contrast across dark and light modes), italic emphasis, `==highlight==`, `~~strikethrough~~`, inline code, external/internal links, and embedded local, vault, reference-definition, or remote images with sizing/alignment hints.
+- **Markdown & visual blocks**: YAML frontmatter (`theme`, `title`, `subtitle`, `assets`, `footer`), paragraphs, sub-headings (`###`–`######`), blockquotes (`>`) and callouts (`> [!NOTE]`), lists, tables, horizontal rules, syntax-highlighted code, Mermaid diagrams, inline ```` ```svg ````, ```` ```chart ````, declarative 30-degree isometric technical drawings (```` ```iso ```` / ```` ```isometric ````, see [docs/examples/ISOMETRIC.md](docs/examples/ISOMETRIC.md)), KaTeX math (`$...$` / `$$...$$`), strong emphasis (amber with WCAG AA contrast across dark and light modes), italic emphasis, `==highlight==`, `~~strikethrough~~`, inline code, external/internal links, and embedded local, vault, reference-definition, or remote images with sizing/alignment hints.
 
 See [docs/AUTHORING.md](docs/AUTHORING.md) for the canonical authoring specification, exact directive rules, and intentionally disabled Markdown features.
 

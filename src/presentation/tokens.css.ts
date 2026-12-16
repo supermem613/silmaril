@@ -831,20 +831,105 @@ export const engineeringTokensCss = `
   }
 
   .engineering-card figure.silmaril-svg,
-  .engineering-card figure.silmaril-chart {
+  .engineering-card figure.silmaril-chart,
+  .engineering-card figure.silmaril-iso,
+  .engineering-card__content figure.silmaril-svg,
+  .engineering-card__content figure.silmaril-chart,
+  .engineering-card__content figure.silmaril-iso {
     margin: 1rem auto;
     text-align: center;
     color: var(--text);
   }
 
+  .engineering-card figure.silmaril-iso figcaption,
+  .engineering-card__content figure.silmaril-iso figcaption {
+    margin-top: 0.45rem;
+    color: var(--muted);
+    font-size: calc(0.86rem * var(--slide-fit, 1));
+    text-align: center;
+  }
+
   .engineering-card figure.silmaril-svg > svg,
   .engineering-card figure.silmaril-chart > svg,
+  .engineering-card figure.silmaril-iso > svg,
+  .engineering-card__content figure.silmaril-svg > svg,
+  .engineering-card__content figure.silmaril-chart > svg,
+  .engineering-card__content figure.silmaril-iso > svg,
   .engineering-card .silmaril-inline-svg > svg {
     max-width: 100%;
     height: auto;
     display: block;
     margin: 0 auto;
   }
+
+  /* Shared isometric technical drawing role styles for both \`\`\`iso blocks and class="iso" \`\`\`svg blocks.
+     Dark theme explicitly lifts top faces and deepens right faces so lighting stays top-down. */
+  svg.iso {
+    --iso-surface: var(--surface);
+    --iso-ink: var(--text);
+    --iso-accent: var(--accent);
+    --iso-top: color-mix(in oklab, var(--iso-surface), #ffffff 9%);
+    --iso-left: color-mix(in oklab, var(--iso-surface), #ffffff 3%);
+    --iso-right: color-mix(in oklab, var(--iso-surface), #000000 22%);
+    --iso-edge: color-mix(in oklab, var(--iso-surface), var(--iso-ink) 42%);
+    --iso-etch: color-mix(in oklab, var(--iso-surface), var(--iso-ink) 20%);
+    stroke-width: 1;
+    stroke-linecap: round;
+    stroke-linejoin: miter;
+    font: 11px "Segoe UI", system-ui, -apple-system, sans-serif;
+  }
+
+  svg.iso .on,
+  svg.iso .partial {
+    --iso-top: color-mix(in oklab, var(--iso-surface), var(--iso-accent) 24%);
+    --iso-left: color-mix(in oklab, var(--iso-surface), var(--iso-accent) 14%);
+    --iso-right: color-mix(in oklab, var(--iso-surface), var(--iso-accent) 7%);
+    --iso-edge: var(--iso-accent);
+  }
+
+  html[data-theme="light"] svg.iso,
+  body.engineering-theme[data-theme="light"] svg.iso,
+  .engineering-card[data-theme="light"] svg.iso {
+    --iso-surface: var(--light-surface);
+    --iso-ink: var(--light-text);
+    --iso-accent: var(--light-accent);
+    --iso-top: var(--iso-surface);
+    --iso-left: color-mix(in oklab, var(--iso-surface), var(--iso-ink) 4%);
+    --iso-right: color-mix(in oklab, var(--iso-surface), var(--iso-ink) 10%);
+    --iso-edge: color-mix(in oklab, var(--iso-surface), var(--iso-ink) 38%);
+    --iso-etch: color-mix(in oklab, var(--iso-surface), var(--iso-ink) 18%);
+  }
+
+  html[data-theme="light"] svg.iso .on,
+  html[data-theme="light"] svg.iso .partial,
+  body.engineering-theme[data-theme="light"] svg.iso .on,
+  body.engineering-theme[data-theme="light"] svg.iso .partial,
+  .engineering-card[data-theme="light"] svg.iso .on,
+  .engineering-card[data-theme="light"] svg.iso .partial {
+    --iso-top: color-mix(in oklab, var(--iso-surface), var(--iso-accent) 8%);
+    --iso-left: color-mix(in oklab, var(--iso-surface), var(--iso-accent) 16%);
+    --iso-right: color-mix(in oklab, var(--iso-surface), var(--iso-accent) 26%);
+    --iso-edge: var(--iso-accent);
+  }
+
+  svg.iso .partial .top { stroke-dasharray: 2.5 2.5; }
+  svg.iso .off { --iso-edge: var(--iso-etch); }
+  svg.iso .top { fill: var(--iso-top); stroke: var(--iso-edge); }
+  svg.iso .left { fill: var(--iso-left); }
+  svg.iso .right { fill: var(--iso-right); }
+  svg.iso .edges,
+  svg.iso .rim,
+  svg.iso .cable { fill: none; stroke: var(--iso-edge); }
+  svg.iso .cable.on { stroke: var(--iso-accent); stroke-width: 1.4; }
+  svg.iso .cable.partial { stroke: var(--iso-accent); stroke-dasharray: 4 3; }
+  svg.iso .cable.off { stroke: var(--iso-etch); }
+  svg.iso .etch { fill: none; stroke: var(--iso-etch); }
+  svg.iso .light { fill: var(--iso-accent); stroke: none; }
+  svg.iso .light-off { fill: var(--iso-etch); stroke: none; }
+  svg.iso .leader { stroke: var(--iso-edge); stroke-width: 0.9; }
+  svg.iso .anchor { fill: var(--iso-surface); stroke: var(--iso-edge); }
+  svg.iso .name { fill: var(--muted); font-weight: 600; }
+  svg.iso .value { fill: var(--iso-ink); font-variant-numeric: tabular-nums; }
 
   .engineering-card .silmaril-inline-svg {
     display: inline-block;

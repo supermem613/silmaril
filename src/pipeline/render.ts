@@ -5,6 +5,7 @@ import katex from "katex";
 import { renderChartBlock } from "./chart.js";
 import { parseMarkdownSegments } from "./columns.js";
 import { normalizeImageDataUri } from "./inline.js";
+import { renderIsoBlock } from "./iso.js";
 import { renderMermaidBlock } from "./mermaid.js";
 import { createMermaidSession } from "./mermaidReal.js";
 import { decodeSvgDataUri, isThemeAwareSvg, renderInlineSvgBlock, renderInlineSvgImage } from "./svg.js";
@@ -24,6 +25,7 @@ interface RenderEnv {
   resolveWikiImage?: (source: string) => string;
   resolveMermaid?: (source: string) => string;
   normalizedImageCache?: Map<string, string | null>;
+  nextIsoScopeId?: () => string;
   linkCloseStack?: string[];
 }
 
@@ -337,6 +339,10 @@ function createSharedMarkdownRenderer(): MarkdownIt {
     if (lowerLang === "chart") {
       return renderChartBlock(content);
     }
+    if (lowerLang === "iso" || lowerLang === "isometric") {
+      const nextIsoScopeId = (env as RenderEnv | undefined)?.nextIsoScopeId;
+      return renderIsoBlock(content, nextIsoScopeId ? nextIsoScopeId() : undefined);
+    }
     if (lowerLang === "math" || lowerLang === "latex" || lowerLang === "tex") {
       return renderMathBlock(content);
     }
@@ -579,6 +585,7 @@ interface RenderHooks {
   readonly resolveWikiImage?: (source: string) => string;
   readonly resolveMermaid?: (source: string) => string;
   readonly normalizedImageCache?: Map<string, string | null>;
+  readonly nextIsoScopeId?: () => string;
 }
 
 function hasMarkdownReferences(references?: MarkdownReferences): references is MarkdownReferences {
@@ -681,8 +688,14 @@ export function renderMarkdown(
   resolveWikiImage?: (source: string) => string,
   references?: MarkdownReferences,
   normalizedImageCache?: Map<string, string | null>,
+  nextIsoScopeId?: () => string,
 ): string {
-  const hooks: RenderHooks = { resolveImage, resolveWikiImage, normalizedImageCache };
+  let localIsoSeq = 0;
+  const scopeGenerator = nextIsoScopeId ?? (() => {
+    localIsoSeq += 1;
+    return `b${localIsoSeq}`;
+  });
+  const hooks: RenderHooks = { resolveImage, resolveWikiImage, normalizedImageCache, nextIsoScopeId: scopeGenerator };
   return renderSegments(parseSegments(markdown, SHARED_MARKDOWN_RENDERER, hooks, references), SHARED_MARKDOWN_RENDERER);
 }
 
@@ -693,11 +706,18 @@ export async function renderMarkdownAsync(
   resolveMermaid?: (source: string) => Promise<string>,
   references?: MarkdownReferences,
   normalizedImageCache?: Map<string, string | null>,
+  nextIsoScopeId?: () => string,
 ): Promise<string> {
   const mermaidSources: string[] = [];
+  let localIsoSeq = 0;
+  const scopeGenerator = nextIsoScopeId ?? (() => {
+    localIsoSeq += 1;
+    return `b${localIsoSeq}`;
+  });
   const hooks: RenderHooks = {
     resolveWikiImage,
     normalizedImageCache,
+    nextIsoScopeId: scopeGenerator,
     resolveMermaid: (source) => {
       const index = mermaidSources.length;
       mermaidSources.push(source);

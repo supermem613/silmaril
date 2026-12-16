@@ -139,6 +139,11 @@ export function render(markdown: string, options: RenderOptions = {}): RenderedP
   const references = extractMarkdownReferences(markdown);
   const normalizedImageCache = new Map<string, string | null>();
   const localImageCache = new Map<string, string>();
+  let isoSeq = 0;
+  const nextIsoScopeId = (): string => {
+    isoSeq += 1;
+    return `d${isoSeq}`;
+  };
   const resolveLocal = (source: string) => {
     let resolved = localImageCache.get(source);
     if (resolved === undefined) {
@@ -150,7 +155,7 @@ export function render(markdown: string, options: RenderOptions = {}): RenderedP
   const slides: PresentationSlide[] = [];
   for (const slide of board.slides) {
     const renderedNotes = slide.notes
-      ? renderMarkdown(slide.notes, resolveLocal, resolveWikiImage, references, normalizedImageCache)
+      ? renderMarkdown(slide.notes, resolveLocal, resolveWikiImage, references, normalizedImageCache, nextIsoScopeId)
       : undefined;
     if (slide.kind === "section") {
       slides.push({
@@ -165,13 +170,13 @@ export function render(markdown: string, options: RenderOptions = {}): RenderedP
         id: slide.id,
         title: slide.title,
         kind: "content",
-        content: renderMarkdown(slide.body, resolveLocal, resolveWikiImage, references, normalizedImageCache),
+        content: renderMarkdown(slide.body, resolveLocal, resolveWikiImage, references, normalizedImageCache, nextIsoScopeId),
         ...(renderedNotes ? { notes: renderedNotes } : {}),
       });
     }
   }
   const intro = board.type === "document" && board.intro
-    ? renderMarkdown(board.intro, resolveLocal, resolveWikiImage, references, normalizedImageCache)
+    ? renderMarkdown(board.intro, resolveLocal, resolveWikiImage, references, normalizedImageCache, nextIsoScopeId)
     : undefined;
   const footer = renderFooter(board.footer, resolveLocal, resolveWikiImage, references, normalizedImageCache);
   return assembleOutput(board, slides, options, footer, intro);
@@ -185,6 +190,11 @@ export async function renderAsync(markdown: string, options: RenderOptions = {})
   const resolveWikiImage = options.resolveWikiImage ?? createDefaultWikiImageResolver(baseDir, assetDirs);
   const references = extractMarkdownReferences(markdown);
   const normalizedImageCache = new Map<string, string | null>();
+  let isoSeq = 0;
+  const nextIsoScopeId = (): string => {
+    isoSeq += 1;
+    return `d${isoSeq}`;
+  };
   const ownedMermaidSession = options.resolveMermaid ? undefined : createMermaidSession();
   const resolveMermaid = options.resolveMermaid ?? (async (source: string) => {
     const svg = await ownedMermaidSession!.render(source);
@@ -198,7 +208,7 @@ export async function renderAsync(markdown: string, options: RenderOptions = {})
     const slides: PresentationSlide[] = [];
     for (const slide of board.slides) {
       const renderedNotes = slide.notes
-        ? await renderMarkdownAsync(slide.notes, resolveImage, resolveWikiImage, resolveMermaid, references, normalizedImageCache)
+        ? await renderMarkdownAsync(slide.notes, resolveImage, resolveWikiImage, resolveMermaid, references, normalizedImageCache, nextIsoScopeId)
         : undefined;
       if (slide.kind === "section") {
         slides.push({
@@ -213,13 +223,13 @@ export async function renderAsync(markdown: string, options: RenderOptions = {})
           id: slide.id,
           title: slide.title,
           kind: "content",
-          content: await renderMarkdownAsync(slide.body, resolveImage, resolveWikiImage, resolveMermaid, references, normalizedImageCache),
+          content: await renderMarkdownAsync(slide.body, resolveImage, resolveWikiImage, resolveMermaid, references, normalizedImageCache, nextIsoScopeId),
           ...(renderedNotes ? { notes: renderedNotes } : {}),
         });
       }
     }
     const intro = board.type === "document" && board.intro
-      ? await renderMarkdownAsync(board.intro, resolveImage, resolveWikiImage, resolveMermaid, references, normalizedImageCache)
+      ? await renderMarkdownAsync(board.intro, resolveImage, resolveWikiImage, resolveMermaid, references, normalizedImageCache, nextIsoScopeId)
       : undefined;
     const footer = await renderFooterAsync(board.footer, resolveImage, resolveWikiImage, resolveMermaid, references, normalizedImageCache);
     return assembleOutput(board, slides, options, footer, intro);
