@@ -1,10 +1,18 @@
 export const engineeringFitScript = `
   <script>
     (function () {
-      function fits(card) {
-        return [card].concat(Array.from(card.querySelectorAll('pre, table'))).every(function (element) {
-          return element.scrollHeight <= element.clientHeight && element.scrollWidth <= element.clientWidth;
-        });
+      // 0.0005 precision (~11 bisection steps) is <0.01px at 18px body size, well below subpixel layout rounding.
+      var FIT_TOLERANCE = 0.0005;
+      var lastFittedSize = new WeakMap();
+
+      function allFit(elements) {
+        for (var i = 0; i < elements.length; i += 1) {
+          var element = elements[i];
+          if (element.scrollHeight > element.clientHeight || element.scrollWidth > element.clientWidth) {
+            return false;
+          }
+        }
+        return true;
       }
 
       function fit(card) {
@@ -14,8 +22,10 @@ export const engineeringFitScript = `
         var style = getComputedStyle(card);
         var availableHeight = card.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
         card.style.setProperty('--slide-media-height', Math.max(0, availableHeight) + 'px');
-        if (fits(card)) {
+        var elements = [card].concat(Array.from(card.querySelectorAll('pre, table')));
+        if (allFit(elements)) {
           card.dataset.slideFit = '1';
+          lastFittedSize.set(card, { width: card.clientWidth, height: card.clientHeight });
           return;
         }
 
@@ -23,20 +33,20 @@ export const engineeringFitScript = `
         var low = Number.EPSILON;
         var high = 1;
         card.style.setProperty('--slide-fit', String(low));
-        if (!fits(card)) {
+        if (!allFit(elements)) {
           card.style.setProperty('--slide-fit', '1');
           card.dataset.slideFit = 'overflow';
+          lastFittedSize.set(card, { width: card.clientWidth, height: card.clientHeight });
           return;
         }
 
-        // Adjacent floating-point bounds end the search without a font-size policy.
-        while (true) {
+        while (high - low > FIT_TOLERANCE) {
           var next = (low + high) / 2;
           if (next === low || next === high) {
             break;
           }
           card.style.setProperty('--slide-fit', String(next));
-          if (fits(card)) {
+          if (allFit(elements)) {
             low = next;
           } else {
             high = next;
@@ -44,6 +54,12 @@ export const engineeringFitScript = `
         }
         card.style.setProperty('--slide-fit', String(low));
         card.dataset.slideFit = String(low);
+        lastFittedSize.set(card, { width: card.clientWidth, height: card.clientHeight });
+      }
+
+      function sizeChanged(card) {
+        var previous = lastFittedSize.get(card);
+        return !previous || previous.width !== card.clientWidth || previous.height !== card.clientHeight;
       }
 
       function start() {
@@ -80,7 +96,9 @@ export const engineeringFitScript = `
         if (typeof ResizeObserver === 'function') {
           var observer = new ResizeObserver(function (entries) {
             entries.forEach(function (entry) {
-              schedule(entry.target);
+              if (sizeChanged(entry.target)) {
+                schedule(entry.target);
+              }
             });
           });
           cards.forEach(function (card) {
@@ -97,7 +115,14 @@ export const engineeringFitScript = `
         }
         document.addEventListener('load', mediaChanged, true);
         document.addEventListener('error', mediaChanged, true);
-        document.addEventListener('impress:stepenter', scheduleAll);
+        document.addEventListener('impress:stepenter', function (event) {
+          if (event.target instanceof Element) {
+            var card = event.target.querySelector('.engineering-card');
+            if (card && sizeChanged(card)) {
+              schedule(card);
+            }
+          }
+        });
         window.addEventListener('resize', scheduleAll);
         window.addEventListener('beforeprint', function () {
           cards.forEach(fit);
