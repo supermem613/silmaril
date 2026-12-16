@@ -18,13 +18,33 @@ const DEFAULT_RENDERER_OPTIONS = {
 
 export type MarkdownReferences = Readonly<Record<string, { readonly href: string; readonly title: string }>>;
 
-export function extractMarkdownReferences(markdown: string): MarkdownReferences {
+interface RenderEnv {
+  references?: Record<string, { href: string; title: string }>;
+  resolveImage?: (source: string) => string;
+  resolveWikiImage?: (source: string) => string;
+  resolveMermaid?: (source: string) => string;
+  linkCloseStack?: string[];
+}
+
+const REFERENCE_DEFINITION_PATTERN = /^[ \t]{0,3}\[[^\]]+\]:/m;
+const EMPTY_REFERENCES: MarkdownReferences = Object.freeze({});
+
+function createReferenceParser(): MarkdownIt {
   const parser = new MarkdownIt(DEFAULT_RENDERER_OPTIONS);
   const defaultValidateLink = parser.validateLink.bind(parser);
   parser.validateLink = (url: string) => defaultValidateLink(url) || normalizeImageDataUri(url) !== null;
+  return parser;
+}
+
+const SHARED_REFERENCE_PARSER = createReferenceParser();
+
+export function extractMarkdownReferences(markdown: string): MarkdownReferences {
+  if (!REFERENCE_DEFINITION_PATTERN.test(markdown)) {
+    return EMPTY_REFERENCES;
+  }
   const environment: { references?: Record<string, { href: string; title: string }> } = {};
-  parser.parse(markdown, environment);
-  return environment.references ?? {};
+  SHARED_REFERENCE_PARSER.parse(markdown, environment);
+  return environment.references ?? EMPTY_REFERENCES;
 }
 
 interface ParsedImageMeta {
@@ -127,11 +147,7 @@ function classifyHref(href: string): ClassifiedHref {
   return { kind: "none" };
 }
 
-function createMarkdownRenderer(
-  resolveImage?: (source: string) => string,
-  resolveWikiImage?: (source: string) => string,
-  resolveMermaid?: (source: string) => string,
-): MarkdownIt {
+function createSharedMarkdownRenderer(): MarkdownIt {
   const markdownIt = new MarkdownIt(DEFAULT_RENDERER_OPTIONS);
   const defaultValidateLink = markdownIt.validateLink.bind(markdownIt);
   markdownIt.validateLink = (url: string) => defaultValidateLink(url) || normalizeImageDataUri(url) !== null;
@@ -153,42 +169,41 @@ function createMarkdownRenderer(
     return true;
   });
 
-  if (resolveWikiImage) {
-    markdownIt.inline.ruler.before("image", "wiki_image", (state, silent) => {
-      if (!state.src.startsWith("![[", state.pos)) {
-        return false;
-      }
-      const end = state.src.indexOf("]]", state.pos + 3);
-      if (end === -1) {
-        return false;
-      }
-      const embed = state.src.slice(state.pos + 3, end);
-      const separator = embed.indexOf("|");
-      const reference = (separator === -1 ? embed : embed.slice(0, separator)).trim();
-      const label = separator === -1 ? undefined : embed.slice(separator + 1).trim();
-      if (embed.includes("\n") || !/\.(?:png|jpe?g|gif|svg|webp|avif)$/i.test(reference)) {
-        return false;
-      }
-      const resolvedSource = resolveWikiImage(reference);
-      if (!resolvedSource) {
-        return false;
-      }
-      if (!silent) {
-        const token = state.push("image", "img", 0);
-        token.attrs = [["src", resolvedSource], ["alt", ""]];
-        const size = label?.match(/^([1-9]\d*)(?:x([1-9]\d*))?$/);
-        token.content = size ? reference : (label || reference);
-        if (size) {
-          token.attrSet("width", size[1]);
-          if (size[2]) {
-            token.attrSet("height", size[2]);
-          }
+  markdownIt.inline.ruler.before("image", "wiki_image", (state, silent) => {
+    const resolveWikiImage = (state.env as RenderEnv | undefined)?.resolveWikiImage;
+    if (!resolveWikiImage || !state.src.startsWith("![[", state.pos)) {
+      return false;
+    }
+    const end = state.src.indexOf("]]", state.pos + 3);
+    if (end === -1) {
+      return false;
+    }
+    const embed = state.src.slice(state.pos + 3, end);
+    const separator = embed.indexOf("|");
+    const reference = (separator === -1 ? embed : embed.slice(0, separator)).trim();
+    const label = separator === -1 ? undefined : embed.slice(separator + 1).trim();
+    if (embed.includes("\n") || !/\.(?:png|jpe?g|gif|svg|webp|avif)$/i.test(reference)) {
+      return false;
+    }
+    const resolvedSource = resolveWikiImage(reference);
+    if (!resolvedSource) {
+      return false;
+    }
+    if (!silent) {
+      const token = state.push("image", "img", 0);
+      token.attrs = [["src", resolvedSource], ["alt", ""]];
+      const size = label?.match(/^([1-9]\d*)(?:x([1-9]\d*))?$/);
+      token.content = size ? reference : (label || reference);
+      if (size) {
+        token.attrSet("width", size[1]);
+        if (size[2]) {
+          token.attrSet("height", size[2]);
         }
       }
-      state.pos = end + 2;
-      return true;
-    });
-  }
+    }
+    state.pos = end + 2;
+    return true;
+  });
 
   markdownIt.renderer.rules.code_inline = (tokens, index) => {
     const content = tokens[index]?.content ?? "";
@@ -302,13 +317,14 @@ function createMarkdownRenderer(
   markdownIt.renderer.rules.silmaril_math_block = (tokens, index) => renderMathBlock(tokens[index]?.content ?? "");
   markdownIt.renderer.rules.silmaril_math_inline = (tokens, index) => renderMathInline(tokens[index]?.content ?? "");
 
-  markdownIt.renderer.rules.fence = (tokens, index) => {
+  markdownIt.renderer.rules.fence = (tokens, index, _options, env) => {
     const token = tokens[index];
     const info = token?.info?.trim() ?? "";
     const content = token?.content ?? "";
     const language = info.split(/\s+/)[0] ?? "";
     const lowerLang = language.toLowerCase();
     if (lowerLang === "mermaid") {
+      const resolveMermaid = (env as RenderEnv | undefined)?.resolveMermaid;
       if (resolveMermaid) {
         return resolveMermaid(content);
       }
@@ -326,10 +342,11 @@ function createMarkdownRenderer(
     return renderCodeBlock(content, language);
   };
 
-  // Links do not nest, so a stack keeps each link_close paired with the tag its
-  // link_open produced. A dropped link pushes an empty close so the pairing holds.
-  const linkCloseStack: string[] = [];
-  markdownIt.renderer.rules.link_open = (tokens, index) => {
+  // Links do not nest, so a stack on env keeps each link_close paired with the tag its
+  // link_open produced without sharing mutable state across renders.
+  markdownIt.renderer.rules.link_open = (tokens, index, _options, env) => {
+    const renderEnv = env as RenderEnv;
+    const linkCloseStack = renderEnv.linkCloseStack ?? (renderEnv.linkCloseStack = []);
     const token = tokens[index];
     const href = typeof token?.attrGet === "function" ? token.attrGet("href") ?? "" : "";
     const link = classifyHref(href);
@@ -344,7 +361,8 @@ function createMarkdownRenderer(
     linkCloseStack.push("");
     return "";
   };
-  markdownIt.renderer.rules.link_close = () => linkCloseStack.pop() ?? "";
+  markdownIt.renderer.rules.link_close = (_tokens, _index, _options, env) =>
+    (env as RenderEnv | undefined)?.linkCloseStack?.pop() ?? "";
 
   markdownIt.core.ruler.push("silmaril_callouts", (state) => {
     const tokens = state.tokens;
@@ -463,11 +481,12 @@ function createMarkdownRenderer(
     return defaultParagraphClose ? defaultParagraphClose(tokens, index, options, env, self) : self.renderToken(tokens, index, options);
   };
 
-  markdownIt.renderer.rules.image = (tokens, index) => {
+  markdownIt.renderer.rules.image = (tokens, index, _options, env) => {
     const token = tokens[index];
     const rawAlt = token?.content || (typeof token?.attrGet === "function" ? token.attrGet("alt") : "") || "";
     const parsedAlt = parseImageAltHints(String(rawAlt));
     const reference = typeof token?.attrGet === "function" ? token.attrGet("src") : "";
+    const resolveImage = (env as RenderEnv | undefined)?.resolveImage;
     const rawSource = reference && resolveImage ? resolveImage(reference) : reference;
     const source = rawSource ? normalizeImageDataUri(rawSource) : null;
     if (source) {
@@ -510,6 +529,8 @@ function createMarkdownRenderer(
   return markdownIt;
 }
 
+const SHARED_MARKDOWN_RENDERER = createSharedMarkdownRenderer();
+
 function renderCodeBlock(content: string, language: string): string {
   const normalized = content.replace(/\r\n?/g, "\n");
   const trimmedLanguage = language.trim();
@@ -536,29 +557,50 @@ type ParsedSegment =
   | { type: "columns"; columns: ParsedSegment[][] }
   | { type: "grid"; columnCount: number; cells: ParsedSegment[][] };
 
+interface RenderHooks {
+  readonly resolveImage?: (source: string) => string;
+  readonly resolveWikiImage?: (source: string) => string;
+  readonly resolveMermaid?: (source: string) => string;
+}
+
+function hasMarkdownReferences(references?: MarkdownReferences): references is MarkdownReferences {
+  if (!references || references === EMPTY_REFERENCES) {
+    return false;
+  }
+  for (const _ in references) {
+    return true;
+  }
+  return false;
+}
+
 function parseSegments(
   markdown: string,
   renderer: MarkdownIt,
+  hooks: RenderHooks,
   references?: MarkdownReferences,
+  hasRefs = hasMarkdownReferences(references),
 ): ParsedSegment[] {
   return parseMarkdownSegments(markdown)
     .map((segment) => {
       if (segment.type === "columns") {
         return {
           type: "columns",
-          columns: segment.content.map((body) => parseSegments(body, renderer, references)),
+          columns: segment.content.map((body) => parseSegments(body, renderer, hooks, references, hasRefs)),
         };
       }
       if (segment.type === "grid") {
         return {
           type: "grid",
           columnCount: segment.columns,
-          cells: segment.content.map((body) => parseSegments(body, renderer, references)),
+          cells: segment.content.map((body) => parseSegments(body, renderer, hooks, references, hasRefs)),
         };
       }
 
-      const environment: Record<string, unknown> = references ? { references: { ...references } } : {};
-      return { type: "text", tokens: renderer.parse(segment.content, environment), environment };
+      const environment: RenderEnv = {
+        ...hooks,
+        ...(hasRefs && references ? { references: { ...references } } : {}),
+      };
+      return { type: "text", tokens: renderer.parse(segment.content, environment), environment: environment as Record<string, unknown> };
     });
 }
 
@@ -621,8 +663,8 @@ export function renderMarkdown(
   resolveWikiImage?: (source: string) => string,
   references?: MarkdownReferences,
 ): string {
-  const renderer = createMarkdownRenderer(resolveImage, resolveWikiImage);
-  return renderSegments(parseSegments(markdown, renderer, references), renderer);
+  const hooks: RenderHooks = { resolveImage, resolveWikiImage };
+  return renderSegments(parseSegments(markdown, SHARED_MARKDOWN_RENDERER, hooks, references), SHARED_MARKDOWN_RENDERER);
 }
 
 export async function renderMarkdownAsync(
@@ -633,18 +675,17 @@ export async function renderMarkdownAsync(
   references?: MarkdownReferences,
 ): Promise<string> {
   const mermaidSources: string[] = [];
-  const renderer = createMarkdownRenderer(
-    undefined,
+  const hooks: RenderHooks = {
     resolveWikiImage,
-    (source) => {
+    resolveMermaid: (source) => {
       const index = mermaidSources.length;
       mermaidSources.push(source);
       return `<div data-silmaril-mermaid="${index}"></div>`;
     },
-  );
-  const segments = parseSegments(markdown, renderer, references);
+  };
+  const segments = parseSegments(markdown, SHARED_MARKDOWN_RENDERER, hooks, references);
   await resolveImages(segments, resolveImage);
-  let html = renderSegments(segments, renderer);
+  let html = renderSegments(segments, SHARED_MARKDOWN_RENDERER);
   if (mermaidSources.length > 0) {
     const ownedSession = resolveMermaid ? undefined : createMermaidSession();
     try {
