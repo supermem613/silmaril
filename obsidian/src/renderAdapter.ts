@@ -156,24 +156,89 @@ function addPreviewBridge(html: string): string {
   return html.replace(closingBody, `${previewBridgeScript}\n${closingBody}`);
 }
 
-async function renderMermaidInObsidian(source: string): Promise<string> {
-  if (typeof document === "undefined") {
-    const realMermaid = await import("../../src/pipeline/mermaidReal.js");
-    const svg = await realMermaid.renderMermaidBlockAsync(source);
-    if (!svg) {
-      throw new Error("Real Mermaid rendering is unavailable outside the Obsidian browser.");
+// Typical slide decks hold 1-10 Mermaid diagrams; 64 entries cover multiple open notes without unbounded growth.
+const MERMAID_SVG_CACHE_LIMIT = 64;
+const mermaidSvgCache = new Map<string, string>();
+let initializedMermaidFn: typeof mermaid.initialize | undefined;
+let cachedMermaidRenderFn: typeof mermaid.render | undefined;
+
+function getCachedMermaidSvg(source: string): string | undefined {
+  const cached = mermaidSvgCache.get(source);
+  if (cached !== undefined) {
+    mermaidSvgCache.delete(source);
+    mermaidSvgCache.set(source, cached);
+  }
+  return cached;
+}
+
+function setCachedMermaidSvg(source: string, svg: string): void {
+  if (mermaidSvgCache.has(source)) {
+    mermaidSvgCache.delete(source);
+  } else if (mermaidSvgCache.size >= MERMAID_SVG_CACHE_LIMIT) {
+    const oldest = mermaidSvgCache.keys().next().value;
+    if (oldest !== undefined) {
+      mermaidSvgCache.delete(oldest);
     }
-    return svg;
   }
-  mermaid.initialize(MERMAID_INIT_OPTIONS);
-  let hash = 2166136261;
-  for (let index = 0; index < source.length; index += 1) {
-    hash ^= source.charCodeAt(index);
-    hash = Math.imul(hash, 16777619);
-  }
-  const renderId = `silmaril-mermaid-${(hash >>> 0).toString(16)}`;
-  const result = await mermaid.render(renderId, source);
-  return normalizeMermaidSvg(result.svg);
+  mermaidSvgCache.set(source, svg);
+}
+
+function createObsidianMermaidResolver(): {
+  resolve: (source: string) => Promise<string>;
+  close: () => Promise<void>;
+} {
+  let nodeSession: { render(content: string): Promise<string | undefined>; close(): Promise<void> } | undefined;
+
+  return {
+    async resolve(source: string): Promise<string> {
+      if (typeof document === "undefined") {
+        const cached = getCachedMermaidSvg(source);
+        if (cached !== undefined) {
+          return cached;
+        }
+        if (!nodeSession) {
+          const realMermaid = await import("../../src/pipeline/mermaidReal.js");
+          nodeSession = realMermaid.createMermaidSession();
+        }
+        const svg = await nodeSession.render(source);
+        if (!svg) {
+          throw new Error("Real Mermaid rendering is unavailable outside the Obsidian browser.");
+        }
+        setCachedMermaidSvg(source, svg);
+        return svg;
+      }
+
+      if (cachedMermaidRenderFn !== mermaid.render) {
+        mermaidSvgCache.clear();
+        cachedMermaidRenderFn = mermaid.render;
+      }
+      const cached = getCachedMermaidSvg(source);
+      if (cached !== undefined) {
+        return cached;
+      }
+      if (initializedMermaidFn !== mermaid.initialize) {
+        mermaid.initialize(MERMAID_INIT_OPTIONS);
+        initializedMermaidFn = mermaid.initialize;
+      }
+      let hash = 2166136261;
+      for (let index = 0; index < source.length; index += 1) {
+        hash ^= source.charCodeAt(index);
+        hash = Math.imul(hash, 16777619);
+      }
+      const renderId = `silmaril-mermaid-${(hash >>> 0).toString(16)}`;
+      const result = await mermaid.render(renderId, source);
+      const normalized = normalizeMermaidSvg(result.svg);
+      setCachedMermaidSvg(source, normalized);
+      return normalized;
+    },
+    async close(): Promise<void> {
+      if (nodeSession) {
+        const session = nodeSession;
+        nodeSession = undefined;
+        await session.close();
+      }
+    },
+  };
 }
 
 export async function renderStandaloneDeck(
@@ -182,12 +247,17 @@ export async function renderStandaloneDeck(
   resolveWikiImage?: (source: string) => string,
   options: RenderDeckOptions = {},
 ) {
-  return renderPresentationFromMarkdownAsync(markdown, sourcePath, {
-    resolveWikiImage,
-    resolveMermaid: renderMermaidInObsidian,
-    theme: options.theme,
-    assetDirs: options.assetDirs,
-  });
+  const mermaidResolver = createObsidianMermaidResolver();
+  try {
+    return await renderPresentationFromMarkdownAsync(markdown, sourcePath, {
+      resolveWikiImage,
+      resolveMermaid: mermaidResolver.resolve,
+      theme: options.theme,
+      assetDirs: options.assetDirs,
+    });
+  } finally {
+    await mermaidResolver.close();
+  }
 }
 
 export async function renderDeck(
