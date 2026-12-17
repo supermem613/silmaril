@@ -1,0 +1,92 @@
+@schema 1
+
+@law silmaril/doc-filename-uppercase
+@severity error
+@message "Repository documentation filenames must use UPPER-CASE with hyphens and lowercase .md."
+@fix "Rename the Markdown file to UPPER-CASE-WITH-HYPHENS.md."
+
+doc_scope_file(Path) :-
+    repo_file(Path),
+    matches(Path, "(?i)^([^/]+\\.md|docs/.*\\.md|obsidian/[^/]+\\.md|obsidian/docs/.*\\.md|assets/vendor/.*\\.md|fixtures/[^/]+\\.md)$").
+
+violation(Path, 1, 1, Path) :-
+    doc_scope_file(Path),
+    !matches(Path, "(^|/)[A-Z0-9]+(-[A-Z0-9]+)*\\.md$").
+
+@law silmaril/no-broken-doc-links
+@severity error
+@message "Relative Markdown link points to a missing repository file."
+@fix "Fix the link target path or restore the missing file."
+@lang text
+
+violation(File, Line, 1, Target) :-
+    md_link(File, Line, _, Target, ResolvedPath),
+    matches(File, "^(README\\.md|docs/.*\\.md|obsidian/README\\.md)$"),
+    !starts_with(Target, "http://"),
+    !starts_with(Target, "https://"),
+    !starts_with(Target, "mailto:"),
+    !starts_with(Target, "#"),
+    ResolvedPath != "",
+    !starts_with(ResolvedPath, ".lawgiver/"),
+    !repo_file(ResolvedPath).
+
+@law silmaril/obsidian-readme-contract
+@severity error
+@message "obsidian/README.md is missing a required installation, asset, or security marker."
+@fix "Document the missing install step, asset name, or iframe security decision in obsidian/README.md."
+@lang text
+
+required_obsidian_readme_marker("Install with BRAT").
+required_obsidian_readme_marker("Manual install").
+required_obsidian_readme_marker("install-plugin.ps1").
+required_obsidian_readme_marker("main.js").
+required_obsidian_readme_marker("manifest.json").
+required_obsidian_readme_marker("styles.css").
+required_obsidian_readme_marker("allow-scripts").
+required_obsidian_readme_marker("allow-same-origin").
+required_obsidian_readme_marker("trusted, self-generated deck").
+required_obsidian_readme_marker("Obsidian resource URL").
+required_obsidian_readme_marker("file://").
+required_obsidian_readme_marker("dedicated repository").
+required_obsidian_readme_marker("MIT LICENSE").
+
+obsidian_readme_has(Marker) :-
+    required_obsidian_readme_marker(Marker),
+    text_line("obsidian/README.md", _, _, Text),
+    contains(Text, Marker).
+
+obsidian_readme_has(Marker) :-
+    required_obsidian_readme_marker(Marker),
+    md_section("obsidian/README.md", _, Heading),
+    contains(Heading, Marker).
+
+obsidian_readme_has(Marker) :-
+    required_obsidian_readme_marker(Marker),
+    md_code_span("obsidian/README.md", _, Code),
+    contains(Code, Marker).
+
+obsidian_readme_has(Marker) :-
+    required_obsidian_readme_marker(Marker),
+    md_fence("obsidian/README.md", _, _, _, Content),
+    contains(Content, Marker).
+
+violation("obsidian/README.md", 1, 1, Marker) :-
+    file("obsidian/README.md", _),
+    required_obsidian_readme_marker(Marker),
+    !obsidian_readme_has(Marker).
+
+@law silmaril/obsidian-no-orchestration-vocab
+@severity error
+@message "Internal agent orchestration vocabulary must not leak into Obsidian plugin product docs."
+@fix "Rewrite the prose in user-facing product terminology."
+@lang text
+
+violation(File, Line, 1, Text) :-
+    text_line(File, Line, _, Text),
+    matches(File, "^obsidian/(README|ACCEPTANCE|docs/.*)\\.md$"),
+    matches(Text, "(?i)(\\b(por|swarm|orchestrator|executor|idempotency key|authority grant|direct mode|delegated mode|red witness|prepared plan|sidequest|readiness gate|task id)\\b|/(prepare|implement|release)\\b)").
+
+violation(File, Line, 1, Text) :-
+    text_line(File, Line, _, Text),
+    matches(File, "^obsidian/(README|ACCEPTANCE|docs/.*)\\.md$"),
+    matches(Text, "\\b(TDD|RED|GREEN)\\b").

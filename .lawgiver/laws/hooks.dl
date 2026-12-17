@@ -1,0 +1,156 @@
+@schema 1
+
+@law silmaril-hooks/no-raw-git-in-soda-repo
+@severity error
+@decision deny
+@message "Direct git commands are blocked inside this Soda-managed repository."
+@fix "Use sd commands (sd status, sd diff, sd history) instead of raw git."
+@context "Silmaril is Soda-managed (.sd/meta.json detected). Retry using the equivalent sd command instead of raw git."
+@lang hook
+@locked true
+
+raw_git_call(Tool, Tool) :-
+    hook_event(_, Tool),
+    matches(Tool, "(?i)^(.*\\.)?git(\\.exe)?$").
+
+raw_git_call(Tool, Binary) :-
+    shell_cmd(Tool, _, Binary, _, _),
+    Binary == "git".
+
+raw_git_call(Tool, ArgTool) :-
+    hook_arg(Tool, "tool", ArgTool),
+    matches(ArgTool, "(?i)^git(\\.exe)?$").
+
+violation("<hook>", 1, 1, Detail) :-
+    raw_git_call(Tool, Detail),
+    hook_target_dir(Tool, Dir),
+    ancestor_has(Dir, ".sd/meta.json"),
+    ancestor_has(Dir, ".sd/streams.json").
+
+@law silmaril-hooks/no-force-push
+@severity error
+@decision deny
+@message "Force push commands are blocked by hook policy."
+@fix "Push without --force or -f, or confirm with the operator first."
+@context "Force pushing is blocked in Silmaril. Push normally without --force/-f."
+@lang hook
+@locked true
+
+force_flag("--force").
+force_flag("-f").
+
+violation("<hook>", 1, 1, Flag) :-
+    shell_cmd(_, Seg, "git", "push", _),
+    shell_arg(_, Seg, _, Flag),
+    force_flag(Flag).
+
+@law silmaril-hooks/no-destructive-rm
+@severity error
+@decision deny
+@message "Destructive recursive root or home deletion is blocked by hook policy."
+@fix "Target a narrow project path instead of / or ~."
+@context "Recursive deletion of drive roots or home directories is blocked. Target a specific subdirectory instead."
+@lang hook
+@locked true
+
+violation("<hook>", 1, 1, Target) :-
+    shell_cmd(_, Seg, "rm", _, _),
+    shell_arg(_, Seg, _, "-r"),
+    shell_arg(_, Seg, _, "-f"),
+    shell_arg(_, Seg, _, Target),
+    matches(Target, "^(/|~|/[A-Za-z0-9._-]+/?\\*)$").
+
+violation("<hook>", 1, 1, Cmd) :-
+    hook_command(_, Cmd),
+    matches(Cmd, "(?i)Remove-Item.*-Recurse.*-Force.*([A-Za-z]:\\\\|~)").
+
+@law silmaril-hooks/no-bypass-verify
+@severity error
+@decision deny
+@message "Bypassing verification hooks with --no-verify is blocked."
+@fix "Run without --no-verify and resolve the failing check."
+@context "Do not pass --no-verify. Fix the failing verification check instead."
+@lang hook
+@locked true
+
+violation("<hook>", 1, 1, Cmd) :-
+    hook_command(_, Cmd),
+    contains(Cmd, "--no-verify").
+
+@law silmaril-hooks/no-coauthored-by-trailer
+@severity error
+@decision deny
+@message "Co-authored-by trailers are forbidden in commits."
+@fix "Remove the Co-authored-by trailer from the commit message."
+@context "Remove Co-authored-by from the commit message before retrying."
+@lang hook
+@locked true
+
+violation("<hook>", 1, 1, Cmd) :-
+    hook_command(_, Cmd),
+    contains_ci(Cmd, "co-authored-by:").
+
+@law silmaril-hooks/no-pipe-to-shell
+@severity error
+@decision deny
+@message "Piping remote downloads directly into a shell interpreter is blocked."
+@fix "Download the script to a file, inspect it, and run it explicitly."
+@context "Do not pipe curl or wget directly into a shell interpreter."
+@lang hook
+@locked true
+
+shell_sink("sh").
+shell_sink("bash").
+shell_sink("zsh").
+shell_sink("dash").
+shell_sink("pwsh").
+shell_sink("powershell").
+
+violation("<hook>", 1, 1, Sink) :-
+    shell_cmd(_, Seg, Bin, _, _),
+    matches(Bin, "^(curl|wget|fetch)$"),
+    shell_io(_, Seg, "pipe", Sink),
+    shell_sink(Sink).
+
+@law silmaril-hooks/no-opaque-shell-eval
+@severity error
+@decision deny
+@message "Opaque dynamic shell execution (eval, encoded shell pipe, or dynamic binary) is blocked."
+@fix "Invoke explicit static binaries and arguments without eval or base64-to-shell pipes."
+@context "Avoid eval, dynamic binary expansion, or encoded shell pipes; run explicit commands instead."
+@lang hook
+@locked true
+
+opaque_block("eval").
+opaque_block("encoded_shell_pipe").
+opaque_block("dynamic_binary").
+
+violation("<hook>", 1, 1, Reason) :-
+    shell_opaque(_, Reason, _),
+    opaque_block(Reason).
+
+@law silmaril-hooks/no-npm-publish
+@severity error
+@decision deny
+@message "Direct npm publish from agent shells is blocked."
+@fix "Publish releases through the reviewed release workflow rather than an agent shell."
+@context "Do not run npm publish directly from an agent session."
+@lang hook
+@locked true
+
+violation("<hook>", 1, 1, "npm publish") :-
+    shell_cmd(_, _, "npm", "publish", _).
+
+@law silmaril-hooks/warn-law-edit
+@severity warning
+@decision warn
+@message "Tool invocation modifies a Lawgiver policy or configuration file."
+@fix "Run lawgiver test .lawgiver/laws and lawgiver enforce -U after intentional policy updates."
+@context "You are editing a Lawgiver law or config file; re-run lawgiver test and lawgiver enforce to verify."
+@lang hook
+@locked true
+
+violation(Path, 1, 1, Tool) :-
+    hook_path(Tool, Path),
+    matches(Tool, "(?i)(edit|write|create|patch|replace)"),
+    matches(Path, "(^|/)(\\.lawgiver/laws/.*\\.dl|lawgiver\\.toml)$").

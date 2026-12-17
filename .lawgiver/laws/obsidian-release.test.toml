@@ -1,0 +1,135 @@
+schema_version = 1
+laws = ["obsidian-release.dl"]
+min_precision = 1.0
+min_recall = 1.0
+
+[[case]]
+name = "passes valid obsidian manifest and synchronized versions.json"
+law = "silmaril/obsidian-manifest-contract"
+expect = "pass"
+[case.files]
+"obsidian/manifest.json" = """
+{
+  "id": "silmaril-obsidian",
+  "version": "0.3.0",
+  "minAppVersion": "1.7.2",
+  "isDesktopOnly": true
+}
+"""
+"obsidian/versions.json" = """
+{
+  "0.3.0": "1.7.2"
+}
+"""
+
+[[case]]
+name = "fails when versions.json is missing manifest version entry"
+law = "silmaril/obsidian-manifest-contract"
+expect = "fail"
+expect_contains = "versions.json entry missing or mismatched"
+[case.files]
+"obsidian/manifest.json" = """
+{
+  "id": "silmaril-obsidian",
+  "version": "0.4.0",
+  "minAppVersion": "1.7.2",
+  "isDesktopOnly": true
+}
+"""
+"obsidian/versions.json" = """
+{
+  "0.3.0": "1.7.2"
+}
+"""
+
+[[case]]
+name = "fails when manifest id or isDesktopOnly drifts"
+law = "silmaril/obsidian-manifest-contract"
+expect_count = 2
+[case.files]
+"obsidian/manifest.json" = """
+{
+  "id": "wrong-id",
+  "version": "0.3.0",
+  "minAppVersion": "1.7.2",
+  "isDesktopOnly": false
+}
+"""
+"obsidian/versions.json" = """
+{
+  "0.3.0": "1.7.2"
+}
+"""
+
+[[case]]
+name = "passes when LICENSE and obsidian/install-plugin.ps1 exist"
+law = "silmaril/obsidian-required-files"
+expect = "pass"
+[case.files]
+"LICENSE" = "MIT"
+"obsidian/install-plugin.ps1" = "Write-Host 'install'"
+"obsidian/manifest.json" = '{"id":"silmaril-obsidian"}'
+
+[[case]]
+name = "fails when obsidian/install-plugin.ps1 is missing"
+law = "silmaril/obsidian-required-files"
+expect = "fail"
+expect_contains = "obsidian/install-plugin.ps1"
+[case.files]
+"LICENSE" = "MIT"
+"obsidian/manifest.json" = '{"id":"silmaril-obsidian"}'
+
+[[case]]
+name = "passes valid obsidian plugin release workflow"
+law = "silmaril/obsidian-release-workflow"
+file = ".github/workflows/obsidian-plugin-release.yml"
+code = """
+name: Obsidian plugin release
+on:
+  push:
+    tags:
+      - "obsidian-v*"
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm install --prefix obsidian --no-package-lock
+      - run: node obsidian/scripts/verify-manifest.mjs "${{ github.ref_name }}"
+      - run: npm run build --prefix obsidian
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            obsidian/main.js
+            obsidian/manifest.json
+            obsidian/styles.css
+"""
+expect = "pass"
+
+[[case]]
+name = "blocks npm publish and obsidian/worker.js in obsidian release workflow"
+law = "silmaril/obsidian-release-workflow"
+file = ".github/workflows/obsidian-plugin-release.yml"
+code = """
+name: Obsidian plugin release
+on:
+  push:
+    tags:
+      - "obsidian-v*"
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - run: npm install --prefix obsidian --no-package-lock
+      - run: node obsidian/scripts/verify-manifest.mjs "${{ github.ref_name }}"
+      - run: npm run build --prefix obsidian
+      - run: npm publish
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            obsidian/main.js
+            obsidian/manifest.json
+            obsidian/styles.css
+            obsidian/worker.js
+"""
+expect_lines = [13, 16]

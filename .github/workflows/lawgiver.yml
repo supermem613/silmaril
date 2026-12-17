@@ -1,0 +1,24 @@
+name: Lawgiver
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  laws:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: supermem613/lawgiver@main
+        with:
+          version: latest
+      - name: Test repository laws
+        run: lawgiver test .lawgiver/laws
+      - name: Enforce repository laws
+        run: lawgiver enforce -U -f github
+      - name: Block law weakening on pull requests
+        if: github.event_name == 'pull_request'
+        run: lawgiver diff -r origin/${{ github.base_ref }}

@@ -1,0 +1,131 @@
+@schema 1
+
+@law silmaril/no-import-cycles
+@severity error
+@message "Circular import detected between modules."
+@fix "Break the cycle by extracting shared types or helpers into a lower-level module."
+
+violation(File, 1, 1, Peer) :-
+    import_cycle(File, Peer).
+
+@law silmaril/pipeline-no-commands-import
+@severity error
+@message "Pipeline and presentation modules must not import CLI command modules."
+@fix "Pass parsed options as typed parameters instead of importing from src/commands/ or src/cli.ts."
+@lang ts
+
+violation(From, 1, 1, Target) :-
+    import_resolved(From, Target),
+    matches(From, "^src/(pipeline|presentation)/"),
+    matches(Target, "^src/(commands/|cli\\.ts$)").
+
+@law silmaril/core-no-obsidian-import
+@severity error
+@message "Core src/ modules must not import from the obsidian/ plugin package."
+@fix "Keep core rendering independent of Obsidian and inject host adapters from obsidian/src/."
+@lang ts
+
+violation(From, 1, 1, Target) :-
+    import_resolved(From, Target),
+    starts_with(From, "src/"),
+    starts_with(Target, "obsidian/").
+
+@law silmaril/obsidian-no-cli-import
+@severity error
+@message "Obsidian plugin source must not import Silmaril CLI commands or entrypoints."
+@fix "Import pipeline functions directly through obsidian/src/renderAdapter.ts."
+@lang ts
+
+violation(From, 1, 1, Target) :-
+    import_resolved(From, Target),
+    starts_with(From, "obsidian/src/"),
+    matches(Target, "^src/(commands/|cli\\.ts$)").
+
+@law silmaril/obsidian-no-rejected-imports
+@severity error
+@message "Obsidian plugin source must not import child_process, markdown-it, highlight.js, or serveCommand."
+@fix "Delegate Markdown rendering and syntax highlighting to Silmaril's shared pipeline via renderAdapter.ts."
+@lang ts
+
+violation(File, 1, 1, Spec) :-
+    import(File, Spec),
+    starts_with(File, "obsidian/src/"),
+    matches(Spec, "^((node:)?child_process|markdown-it(/.*)?|highlight\\.js(/.*)?)$").
+
+violation(File, 1, 1, "serveCommand") :-
+    import_symbol(File, _, "serveCommand"),
+    starts_with(File, "obsidian/src/").
+
+@law silmaril/obsidian-render-adapter-contract
+@severity error
+@message "obsidian/src/renderAdapter.ts must bridge Silmaril renderFile and local Mermaid rendering."
+@fix "Keep renderPresentationFromMarkdownAsync, mermaid import, mermaid.initialize, and mermaid.render in obsidian/src/renderAdapter.ts."
+@lang ts
+
+adapter_imports_pipeline() :-
+    import_resolved("obsidian/src/renderAdapter.ts", "src/pipeline/renderFile.ts").
+
+adapter_imports_mermaid() :-
+    import("obsidian/src/renderAdapter.ts", "mermaid").
+
+adapter_calls_mermaid_init() :-
+    method_call("obsidian/src/renderAdapter.ts", _, _, "initialize", "mermaid", false).
+
+adapter_calls_mermaid_render() :-
+    method_call("obsidian/src/renderAdapter.ts", _, _, "render", "mermaid", false).
+
+violation("obsidian/src/renderAdapter.ts", 1, 1, "missing import of src/pipeline/renderFile.ts") :-
+    file("obsidian/src/renderAdapter.ts", _),
+    !adapter_imports_pipeline().
+
+violation("obsidian/src/renderAdapter.ts", 1, 1, "missing import of mermaid") :-
+    file("obsidian/src/renderAdapter.ts", _),
+    !adapter_imports_mermaid().
+
+violation("obsidian/src/renderAdapter.ts", 1, 1, "missing mermaid.initialize call") :-
+    file("obsidian/src/renderAdapter.ts", _),
+    !adapter_calls_mermaid_init().
+
+violation("obsidian/src/renderAdapter.ts", 1, 1, "missing mermaid.render call") :-
+    file("obsidian/src/renderAdapter.ts", _),
+    !adapter_calls_mermaid_render().
+
+@law silmaril/pure-isometric-kernel
+@severity error
+@message "src/pipeline/isometric.ts must stay a pure zero-dependency projection kernel."
+@fix "Move parsing or I/O helpers into src/pipeline/iso.ts and keep isometric.ts import-free."
+@lang ts
+
+violation("src/pipeline/isometric.ts", 1, 1, Spec) :-
+    import("src/pipeline/isometric.ts", Spec).
+
+@law silmaril/public-api-surface
+@severity error
+@message "Public runtime export surface in src/index.ts drifted from the declared contract."
+@fix "Restore the missing export or update silmaril/public-api-surface intentionally alongside docs and tests."
+@lang ts
+
+expected_public_export("parseBoard").
+expected_public_export("inlineMarkdown").
+expected_public_export("embedMarkdownImages").
+expected_public_export("insertEmbeddedReference").
+expected_public_export("renderMarkdown").
+expected_public_export("extractMarkdownReferences").
+expected_public_export("buildPresentation").
+expected_public_export("buildDocument").
+expected_public_export("validateBuildOutput").
+expected_public_export("render").
+expected_public_export("renderAsync").
+expected_public_export("RenderOptions").
+
+has_public_export(Name) :-
+    export("src/index.ts", _, _, Name, _).
+
+violation("src/index.ts", 1, 1, Name) :-
+    file("src/index.ts", _),
+    expected_public_export(Name),
+    !has_public_export(Name).
+
+violation("src/index.ts", Line, Col, Name) :-
+    export("src/index.ts", Line, Col, Name, _),
+    !expected_public_export(Name).

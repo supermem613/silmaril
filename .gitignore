@@ -6,3 +6,6 @@ dist/
 obsidian/main.js
 obsidian/worker.js
 obsidian/.build/
+.lawgiver/shadow*.jsonl
+.lawgiver/cache/
+.lawgiver/session-state.json

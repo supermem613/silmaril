@@ -1,0 +1,150 @@
+schema_version = 1
+laws = ["ci-guard.dl"]
+min_precision = 1.0
+min_recall = 1.0
+
+[[case]]
+name = "fails closed on malformed JSON config"
+law = "silmaril/fail-closed-config-parse"
+file = "tsconfig.json"
+code = """
+{
+  "compilerOptions": {
+    "strict": true
+"""
+expect = "fail"
+
+[[case]]
+name = "passes valid JSON config"
+law = "silmaril/fail-closed-config-parse"
+file = "tsconfig.json"
+code = '{"compilerOptions": {"strict": true}}'
+expect = "pass"
+
+[[case]]
+name = "blocks continue-on-error and || true in workflow"
+law = "silmaril/ci-no-error-swallowing"
+file = ".github/workflows/ci.yml"
+code = """
+name: CI
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - run: npm run lint || true
+        continue-on-error: true
+"""
+expect_lines = [6, 7]
+
+[[case]]
+name = "allows strict CI workflow without error swallowing"
+law = "silmaril/ci-no-error-swallowing"
+file = ".github/workflows/ci.yml"
+code = """
+name: CI
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - run: npm run build
+      - run: npm run lint
+      - run: npm test
+"""
+expect = "pass"
+
+[[case]]
+name = "passes ci.yml with build, lint, and test steps"
+law = "silmaril/ci-required-steps"
+file = ".github/workflows/ci.yml"
+code = """
+name: CI
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - run: npm run build
+      - run: npm run lint
+      - run: npm test
+"""
+expect = "pass"
+
+[[case]]
+name = "fails when ci.yml drops npm run lint"
+law = "silmaril/ci-required-steps"
+file = ".github/workflows/ci.yml"
+code = """
+name: CI
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - run: npm run build
+      - run: npm test
+"""
+expect = "fail"
+expect_contains = "npm run lint"
+
+[[case]]
+name = "blocks strict false in tsconfig.json"
+law = "silmaril/tsconfig-strict"
+file = "tsconfig.json"
+code = '{"compilerOptions": {"strict": false}}'
+expect = "fail"
+expect_contains = "compilerOptions.strict"
+
+[[case]]
+name = "allows strict true in obsidian/tsconfig.json"
+law = "silmaril/tsconfig-strict"
+file = "obsidian/tsconfig.json"
+code = '{"compilerOptions": {"strict": true}}'
+expect = "pass"
+
+[[case]]
+name = "blocks downgrading tsconfig strict from base ref"
+law = "silmaril/no-tsconfig-strict-downgrade"
+changed_files = ["M:tsconfig.json"]
+expect = "fail"
+expect_contains = "compilerOptions.strict"
+[case.base_files]
+"tsconfig.json" = '{"compilerOptions": {"strict": true}}'
+[case.files]
+"tsconfig.json" = '{"compilerOptions": {"strict": false}}'
+
+[[case]]
+name = "allows keeping tsconfig strict true across diff"
+law = "silmaril/no-tsconfig-strict-downgrade"
+changed_files = ["M:tsconfig.json"]
+expect = "pass"
+[case.base_files]
+"tsconfig.json" = '{"compilerOptions": {"strict": true}}'
+[case.files]
+"tsconfig.json" = '{"compilerOptions": {"strict": true, "noUnusedLocals": true}}'
+
+[[case]]
+name = "passes package.json with eslint and tsc in lint and prebuild"
+law = "silmaril/package-lint-contract"
+file = "package.json"
+code = """
+{
+  "scripts": {
+    "prebuild": "eslint src/ test/ && tsc --noEmit -p test/tsconfig.json",
+    "lint": "eslint src/ test/ && tsc --noEmit && tsc --noEmit -p test/tsconfig.json"
+  }
+}
+"""
+expect = "pass"
+
+[[case]]
+name = "fails when package.json lint drops eslint"
+law = "silmaril/package-lint-contract"
+file = "package.json"
+code = """
+{
+  "scripts": {
+    "prebuild": "eslint src/ test/ && tsc --noEmit -p test/tsconfig.json",
+    "lint": "tsc --noEmit"
+  }
+}
+"""
+expect = "fail"
+expect_contains = "scripts.lint must run eslint"

@@ -1,0 +1,228 @@
+schema_version = 1
+laws = ["docs.dl"]
+min_precision = 1.0
+min_recall = 1.0
+
+[[case]]
+name = "blocks lowercase documentation filename under docs/"
+law = "silmaril/doc-filename-uppercase"
+expect = "fail"
+expect_contains = "docs/authoring.md"
+[case.files]
+"docs/authoring.md" = "# Authoring\n"
+
+[[case]]
+name = "allows UPPER-CASE-HYPHEN.md filenames and lowercase examples/"
+law = "silmaril/doc-filename-uppercase"
+expect = "pass"
+[case.files]
+"README.md" = "# Silmaril\n"
+"docs/AUTHORING.md" = "# Authoring\n"
+"docs/examples/ISOMETRIC.md" = "# Isometric\n"
+"obsidian/README.md" = "# Obsidian\n"
+"examples/silmaril-tour.md" = "# Tour\n"
+
+[[case]]
+name = "blocks broken relative markdown link in README.md"
+law = "silmaril/no-broken-doc-links"
+expect = "fail"
+expect_contains = "docs/MISSING.md"
+[case.files]
+"README.md" = "See [missing](docs/MISSING.md) for details.\n"
+
+[[case]]
+name = "allows valid relative link and external URL in README.md"
+law = "silmaril/no-broken-doc-links"
+expect = "pass"
+[case.files]
+"README.md" = "See [Authoring](docs/AUTHORING.md) and [GitHub](https://github.com/supermem613/silmaril).\n"
+"docs/AUTHORING.md" = "# Authoring\n"
+
+[[case]]
+name = "passes obsidian/README.md with all required install and security markers"
+law = "silmaril/obsidian-readme-contract"
+file = "obsidian/README.md"
+code = """
+# Silmaril for Obsidian
+
+## Install with BRAT
+
+Installs `main.js`, `manifest.json`, and `styles.css`.
+
+## Manual install
+
+```powershell
+.\\install-plugin.ps1 -VaultPath 'C:\\vault'
+```
+
+## Security decision
+
+Uses an Obsidian resource URL in an iframe with `sandbox="allow-scripts allow-same-origin"` instead of `file://`, because it hosts a trusted, self-generated deck.
+
+May require a dedicated repository. Uses [MIT LICENSE](../LICENSE).
+"""
+expect = "pass"
+
+[[case]]
+name = "fails when obsidian/README.md drops allow-same-origin rationale"
+law = "silmaril/obsidian-readme-contract"
+file = "obsidian/README.md"
+code = """
+# Silmaril for Obsidian
+
+## Install with BRAT
+
+Installs `main.js`, `manifest.json`, and `styles.css`.
+
+## Manual install
+
+```powershell
+.\\install-plugin.ps1 -VaultPath 'C:\\vault'
+```
+
+Uses an Obsidian resource URL with `allow-scripts` instead of `file://` for a trusted, self-generated deck. May require a dedicated repository. MIT LICENSE.
+"""
+expect = "fail"
+expect_contains = "allow-same-origin"
+
+# --- Statistical TP/FP corpus for silmaril/obsidian-no-orchestration-vocab ---
+
+[[case]]
+name = "tp: blocks POR and sidequest in obsidian README"
+law = "silmaril/obsidian-no-orchestration-vocab"
+file = "obsidian/README.md"
+code = "Track every POR on a dedicated sidequest before merge.\n"
+expect_lines = [1]
+
+[[case]]
+name = "tp: blocks swarm orchestrator and executor"
+law = "silmaril/obsidian-no-orchestration-vocab"
+file = "obsidian/ACCEPTANCE.md"
+code = "The swarm orchestrator dispatches work to an executor.\n"
+expect_lines = [1]
+
+[[case]]
+name = "tp: blocks slash commands /prepare /implement /release"
+law = "silmaril/obsidian-no-orchestration-vocab"
+file = "obsidian/docs/WORKER-FEASIBILITY.md"
+code = "Run /prepare then /implement and finish with /release.\n"
+expect_lines = [1]
+
+[[case]]
+name = "tp: blocks uppercase TDD RED GREEN workflow markers"
+law = "silmaril/obsidian-no-orchestration-vocab"
+file = "obsidian/ACCEPTANCE.md"
+code = "Follow strict TDD with RED before GREEN.\n"
+expect_lines = [1]
+
+[[case]]
+name = "tp: blocks readiness gate, prepared plan, and task id"
+law = "silmaril/obsidian-no-orchestration-vocab"
+file = "obsidian/docs/WORKER-FEASIBILITY.md"
+code = "Wait for the readiness gate on the prepared plan task id.\n"
+expect_lines = [1]
+
+[[case]]
+name = "hn01: allows portable and report containing substring por"
+law = "silmaril/obsidian-no-orchestration-vocab"
+file = "obsidian/README.md"
+code = "Export a portable HTML deck and report image errors clearly.\n"
+expect = "pass"
+
+[[case]]
+name = "hn02: allows support and viewport containing substring por"
+law = "silmaril/obsidian-no-orchestration-vocab"
+file = "obsidian/README.md"
+code = "Slides support responsive viewport scaling on desktop monitors.\n"
+expect = "pass"
+
+[[case]]
+name = "hn03: allows lowercase red and green color names"
+law = "silmaril/obsidian-no-orchestration-vocab"
+file = "obsidian/README.md"
+code = "Use red and green theme accents for status badges.\n"
+expect = "pass"
+
+[[case]]
+name = "hn04: allows prepare, implement, and release as plain English verbs"
+law = "silmaril/obsidian-no-orchestration-vocab"
+file = "obsidian/README.md"
+code = "Prepare your Markdown notes, implement custom CSS tokens, and download the latest GitHub release.\n"
+expect = "pass"
+
+[[case]]
+name = "hn05: allows direct file path without direct mode phrase"
+law = "silmaril/obsidian-no-orchestration-vocab"
+file = "obsidian/README.md"
+code = "Direct file:// navigation is not used by the Obsidian desktop host.\n"
+expect = "pass"
+
+[[case]]
+name = "hn06: allows plan and task in everyday product docs"
+law = "silmaril/obsidian-no-orchestration-vocab"
+file = "obsidian/README.md"
+code = "Plan your talk outline and keep each task checklist concise.\n"
+expect = "pass"
+
+[[case]]
+name = "hn07: allows ready and gate separately in prose"
+law = "silmaril/obsidian-no-orchestration-vocab"
+file = "obsidian/README.md"
+code = "Swap the replacement iframe only after the active slide is ready.\n"
+expect = "pass"
+
+[[case]]
+name = "hn08: allows execute and execution without executor"
+law = "silmaril/obsidian-no-orchestration-vocab"
+file = "obsidian/docs/WORKER-FEASIBILITY.md"
+code = "Worker execution isolates Mermaid diagram layout from the UI thread.\n"
+expect = "pass"
+
+[[case]]
+name = "hn09: allows witness and authority separately in prose"
+law = "silmaril/obsidian-no-orchestration-vocab"
+file = "obsidian/docs/WORKER-FEASIBILITY.md"
+code = "The plugin treats the active Obsidian editor buffer as the single authority.\n"
+expect = "pass"
+
+[[case]]
+name = "hn10: allows mode in presentation mode and document mode"
+law = "silmaril/obsidian-no-orchestration-vocab"
+file = "obsidian/README.md"
+code = "Switch between presentation mode and continuous document mode with a directive.\n"
+expect = "pass"
+
+[[case]]
+name = "hn11: allows import and export containing substring por"
+law = "silmaril/obsidian-no-orchestration-vocab"
+file = "obsidian/README.md"
+code = "Import local diagrams and export a self-contained HTML presentation.\n"
+expect = "pass"
+
+[[case]]
+name = "hn12: allows reduced and greenhouse containing substring red/green"
+law = "silmaril/obsidian-no-orchestration-vocab"
+file = "obsidian/docs/WORKER-FEASIBILITY.md"
+code = "Reduced layout thrashing keeps preview latency low across large vaults.\n"
+expect = "pass"
+
+[[case]]
+name = "hn13: allows URL paths containing /releases/latest"
+law = "silmaril/obsidian-no-orchestration-vocab"
+file = "obsidian/README.md"
+code = "Download assets from https://github.com/supermem613/silmaril/releases/latest.\n"
+expect = "pass"
+
+[[case]]
+name = "hn14: allows delegate as verb without delegated mode"
+law = "silmaril/obsidian-no-orchestration-vocab"
+file = "obsidian/docs/WORKER-FEASIBILITY.md"
+code = "Delegate SVG normalization to the shared Silmaril pipeline helper.\n"
+expect = "pass"
+
+[[case]]
+name = "hn15: allows idempotent behavior description without idempotency key"
+law = "silmaril/obsidian-no-orchestration-vocab"
+file = "obsidian/ACCEPTANCE.md"
+code = "Repeated refreshes keep the active slide position stable and idempotent.\n"
+expect = "pass"

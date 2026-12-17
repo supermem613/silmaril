@@ -1,0 +1,33 @@
+{
+  "hooks": {
+    "agentStop": [
+      {
+        "bash": "lawgiver hook -f copilot",
+        "powershell": "lawgiver hook -f copilot",
+        "type": "command"
+      }
+    ],
+    "postToolUse": [
+      {
+        "bash": "lawgiver hook -f copilot",
+        "powershell": "lawgiver hook -f copilot",
+        "type": "command"
+      }
+    ],
+    "preToolUse": [
+      {
+        "bash": "lawgiver hook -f copilot",
+        "powershell": "lawgiver hook -f copilot",
+        "type": "command"
+      }
+    ],
+    "sessionStart": [
+      {
+        "bash": "lawgiver hook -f copilot",
+        "powershell": "lawgiver hook -f copilot",
+        "type": "command"
+      }
+    ]
+  },
+  "version": 1
+}

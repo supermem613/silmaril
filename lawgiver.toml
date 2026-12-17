@@ -1,0 +1,13 @@
+# Lawgiver repository configuration.
+# Active laws live in .lawgiver/laws/*.dl.
+exclude = [
+  "node_modules/**",
+  "obsidian/node_modules/**",
+  "obsidian/.build/**",
+  "obsidian/main.js",
+  "dist/**",
+  "assets/vendor/**",
+  "test/fixtures/**",
+  ".git/**",
+  ".sd/**",
+]

@@ -1,0 +1,172 @@
+schema_version = 1
+laws = ["architecture.dl"]
+min_precision = 1.0
+min_recall = 1.0
+
+[[case]]
+name = "blocks circular imports between modules"
+law = "silmaril/no-import-cycles"
+expect = "fail"
+expect_contains = "src/pipeline/b.ts"
+[case.files]
+"src/pipeline/a.ts" = "import { b } from './b.js';\nexport const a = () => b();\n"
+"src/pipeline/b.ts" = "import { a } from './a.js';\nexport const b = () => a();\n"
+
+[[case]]
+name = "allows acyclic pipeline module graph"
+law = "silmaril/no-import-cycles"
+expect = "pass"
+[case.files]
+"src/pipeline/types.ts" = "export type Slide = { id: string };\n"
+"src/pipeline/parse.ts" = "import type { Slide } from './types.js';\nexport const parse = (): Slide => ({ id: '1' });\n"
+
+[[case]]
+name = "blocks pipeline importing CLI commands"
+law = "silmaril/pipeline-no-commands-import"
+expect = "fail"
+expect_contains = "src/commands/publish.ts"
+[case.files]
+"src/commands/publish.ts" = "export const publishCommand = () => {};\n"
+"src/pipeline/render.ts" = "import { publishCommand } from '../commands/publish.js';\nexport const run = () => publishCommand();\n"
+
+[[case]]
+name = "blocks presentation importing cli entrypoint"
+law = "silmaril/pipeline-no-commands-import"
+expect = "fail"
+expect_contains = "src/cli.ts"
+[case.files]
+"src/cli.ts" = "export const cliVersion = '0.10.0';\n"
+"src/presentation/index.ts" = "import { cliVersion } from '../cli.js';\nexport const v = cliVersion;\n"
+
+[[case]]
+name = "allows commands importing pipeline modules"
+law = "silmaril/pipeline-no-commands-import"
+expect = "pass"
+[case.files]
+"src/pipeline/renderFile.ts" = "export const render = () => '<html/>';\n"
+"src/commands/publish.ts" = "import { render } from '../pipeline/renderFile.js';\nexport const publish = () => render();\n"
+
+[[case]]
+name = "blocks core src importing obsidian package"
+law = "silmaril/core-no-obsidian-import"
+expect = "fail"
+expect_contains = "obsidian/src/renderAdapter.ts"
+[case.files]
+"obsidian/src/renderAdapter.ts" = "export const renderDeck = () => '';\n"
+"src/pipeline/render.ts" = "import { renderDeck } from '../../obsidian/src/renderAdapter.js';\nexport const x = renderDeck;\n"
+
+[[case]]
+name = "blocks obsidian source importing CLI commands"
+law = "silmaril/obsidian-no-cli-import"
+expect = "fail"
+expect_contains = "src/commands/serve.ts"
+[case.files]
+"src/commands/serve.ts" = "export const serveCommand = () => {};\n"
+"obsidian/src/main.ts" = "import { serveCommand } from '../../src/commands/serve.js';\nexport const x = serveCommand;\n"
+
+[[case]]
+name = "blocks child_process import in obsidian source"
+law = "silmaril/obsidian-no-rejected-imports"
+file = "obsidian/src/main.ts"
+code = "import { spawn } from 'node:child_process';\nexport const run = () => spawn('silmaril');\n"
+expect = "fail"
+expect_contains = "node:child_process"
+
+[[case]]
+name = "blocks markdown-it and highlight.js direct imports in obsidian source"
+law = "silmaril/obsidian-no-rejected-imports"
+file = "obsidian/src/deckView.ts"
+code = "import MarkdownIt from 'markdown-it';\nimport hljs from 'highlight.js';\nexport const tools = [MarkdownIt, hljs];\n"
+expect_count = 2
+
+[[case]]
+name = "allows obsidian source importing obsidian and pipeline helpers"
+law = "silmaril/obsidian-no-rejected-imports"
+file = "obsidian/src/deckView.ts"
+code = "import { ItemView } from 'obsidian';\nimport { slideRanges } from '../../src/pipeline/parse.js';\nexport const v = [ItemView, slideRanges];\n"
+expect = "pass"
+
+[[case]]
+name = "requires renderAdapter to import renderFile and mermaid and call initialize/render"
+law = "silmaril/obsidian-render-adapter-contract"
+expect = "pass"
+[case.files]
+"src/pipeline/renderFile.ts" = "export async function renderPresentationFromMarkdownAsync() { return ''; }\n"
+"obsidian/src/renderAdapter.ts" = """
+import { renderPresentationFromMarkdownAsync } from '../../src/pipeline/renderFile.js';
+import mermaid from 'mermaid';
+export async function render(src: string) {
+  mermaid.initialize({ startOnLoad: false });
+  await mermaid.render('id', src);
+  return renderPresentationFromMarkdownAsync();
+}
+"""
+
+[[case]]
+name = "fails when renderAdapter omits mermaid.render"
+law = "silmaril/obsidian-render-adapter-contract"
+expect = "fail"
+expect_contains = "missing mermaid.render call"
+[case.files]
+"src/pipeline/renderFile.ts" = "export async function renderPresentationFromMarkdownAsync() { return ''; }\n"
+"obsidian/src/renderAdapter.ts" = """
+import { renderPresentationFromMarkdownAsync } from '../../src/pipeline/renderFile.js';
+import mermaid from 'mermaid';
+export async function render() {
+  mermaid.initialize({ startOnLoad: false });
+  return renderPresentationFromMarkdownAsync();
+}
+"""
+
+[[case]]
+name = "blocks any import in pure isometric projection kernel"
+law = "silmaril/pure-isometric-kernel"
+file = "src/pipeline/isometric.ts"
+code = "import { readFileSync } from 'node:fs';\nexport const read = readFileSync;\n"
+expect = "fail"
+expect_contains = "node:fs"
+
+[[case]]
+name = "allows zero-import isometric kernel"
+law = "silmaril/pure-isometric-kernel"
+file = "src/pipeline/isometric.ts"
+code = "const COS30 = Math.cos(Math.PI / 6);\nexport function project(x: number, y: number) { return [x * COS30, y]; }\n"
+expect = "pass"
+
+[[case]]
+name = "passes exact declared public API surface in src/index.ts"
+law = "silmaril/public-api-surface"
+file = "src/index.ts"
+code = """
+export { parseBoard } from "./pipeline/parse.js";
+export { inlineMarkdown } from "./pipeline/inline.js";
+export { embedMarkdownImages, insertEmbeddedReference } from "./pipeline/embed.js";
+export { renderMarkdown, extractMarkdownReferences } from "./pipeline/render.js";
+export { buildPresentation } from "./presentation/index.js";
+export { buildDocument } from "./presentation/document.js";
+export { validateBuildOutput } from "./pipeline/validate.js";
+export { render } from "./pipeline/renderFile.js";
+export { renderAsync } from "./pipeline/renderFile.js";
+export type { RenderOptions } from "./pipeline/renderFile.js";
+"""
+expect = "pass"
+
+[[case]]
+name = "fails on missing or unexpected export in src/index.ts"
+law = "silmaril/public-api-surface"
+file = "src/index.ts"
+code = """
+export { parseBoard } from "./pipeline/parse.js";
+export { inlineMarkdown } from "./pipeline/inline.js";
+export { embedMarkdownImages, insertEmbeddedReference } from "./pipeline/embed.js";
+export { renderMarkdown, extractMarkdownReferences } from "./pipeline/render.js";
+export { buildPresentation } from "./presentation/index.js";
+export { buildDocument } from "./presentation/document.js";
+export { validateBuildOutput } from "./pipeline/validate.js";
+export { render } from "./pipeline/renderFile.js";
+export { renderAsync } from "./pipeline/renderFile.js";
+export type { RenderOptions } from "./pipeline/renderFile.js";
+export { secretInternalHelper } from "./pipeline/iso.js";
+"""
+expect_lines = [11]
+expect_contains = "secretInternalHelper"

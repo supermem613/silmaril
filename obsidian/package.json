@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "build": "node esbuild.mjs",
+    "test:bundle": "node --test test/verifyPlugin.test.mjs",
     "test:preview": "node --test --test-concurrency=1 test/previewTransport.test.mjs test/slideFit.test.mjs"
   },
   "dependencies": {

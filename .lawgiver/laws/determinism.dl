@@ -1,0 +1,144 @@
+@schema 1
+
+@law silmaril/no-nondeterministic-calls
+@severity error
+@message "Non-deterministic time or randomness call inside the deterministic rendering pipeline."
+@fix "Derive deterministic IDs from content hashes or sequential counters instead of random or clock APIs."
+@lang ts
+
+violation(File, Line, Col, Callee) :-
+    call(File, Line, Col, Callee, false),
+    matches(File, "^src/(pipeline|presentation)/"),
+    matches(Callee, "^(Math\\.random|Date\\.now|randomUUID|crypto\\.randomUUID|crypto\\.randomBytes|crypto\\.randomInt)$").
+
+violation(File, Line, Col, Method) :-
+    method_call(File, Line, Col, Method, Receiver, false),
+    matches(File, "^src/(pipeline|presentation)/"),
+    Receiver == "Math",
+    Method == "random".
+
+violation(File, Line, Col, Method) :-
+    method_call(File, Line, Col, Method, Receiver, false),
+    matches(File, "^src/(pipeline|presentation)/"),
+    Receiver == "Date",
+    Method == "now".
+
+@law silmaril/no-obsidian-banned-apis
+@severity error
+@message "Obsidian plugin source uses a browser/Node URL API banned by the plugin CSP and bundle contract."
+@fix "Use Obsidian's Vault adapter getResourcePath() and managed preview files instead of blob or file:// URLs."
+@lang ts
+
+violation(File, Line, Col, Callee) :-
+    call(File, Line, Col, Callee, false),
+    starts_with(File, "obsidian/src/"),
+    matches(Callee, "(^|\\.)(createObjectURL|revokeObjectURL|pathToFileURL)$").
+
+violation(File, Line, Col, Method) :-
+    method_call(File, Line, Col, Method, _, false),
+    starts_with(File, "obsidian/src/"),
+    matches(Method, "^(createObjectURL|revokeObjectURL|pathToFileURL)$").
+
+violation(File, 1, 1, Sym) :-
+    import_symbol(File, _, Sym),
+    starts_with(File, "obsidian/src/"),
+    matches(Sym, "^(createObjectURL|revokeObjectURL|pathToFileURL)$").
+
+@law silmaril/no-inline-suppressions
+@severity error
+@message "Inline lint or TypeScript suppression comment in production source."
+@fix "Fix the underlying lint or type error instead of suppressing it."
+@lang ts
+
+violation(File, Line, Col, Text) :-
+    suppression(File, Line, Col, Text),
+    matches(File, "^(src|obsidian/src)/").
+
+@law silmaril/no-focused-tests
+@severity error
+@message "Focused test (.only) silently skips the rest of the test suite."
+@fix "Remove .only so every test runs in CI."
+@lang ts
+
+violation(File, Line, Col, Callee) :-
+    call(File, Line, Col, Callee, _),
+    matches(Callee, "^(test|it|describe)\\.only$").
+
+@law silmaril/no-regex-in-loop
+@severity error
+@message "Dynamic RegExp compilation inside a loop degrades rendering throughput."
+@fix "Hoist the regular expression constant outside the loop."
+@lang ts
+
+violation(File, Line, Col, Callee) :-
+    loop_call(File, Line, Col, Callee, _, false),
+    matches(File, "^(src|obsidian/src)/"),
+    matches(Callee, "(^|\\.|new\\s+)RegExp$").
+
+@law silmaril/impress-inline-contract
+@severity error
+@message "src/presentation/index.ts must preserve the impress.min.js asset read contract used by obsidian/esbuild.mjs."
+@fix "Keep readFileSync with '../../assets/vendor/impress.min.js' in src/presentation/index.ts so the Obsidian plugin embeds Impress."
+@lang ts
+
+has_impress_path() :-
+    string_lit("src/presentation/index.ts", _, _, "../../assets/vendor/impress.min.js").
+
+has_impress_read() :-
+    call("src/presentation/index.ts", _, _, "readFileSync", false).
+
+violation("src/presentation/index.ts", 1, 1, "missing ../../assets/vendor/impress.min.js read contract") :-
+    file("src/presentation/index.ts", _),
+    !has_impress_path().
+
+violation("src/presentation/index.ts", 1, 1, "missing readFileSync for impress.min.js") :-
+    file("src/presentation/index.ts", _),
+    !has_impress_read().
+
+@law silmaril/obsidian-deckview-security-contract
+@severity error
+@message "obsidian/src/deckView.ts must load managed previews through getResourcePath with documented sandbox rationale."
+@fix "Keep getResourcePath and the trusted, self-generated allow-scripts/allow-same-origin sandbox contract in obsidian/src/deckView.ts."
+@lang ts
+
+deckview_uses_resource_path() :-
+    method_call("obsidian/src/deckView.ts", _, _, "getResourcePath", _, false).
+
+deckview_has_sandbox_attr() :-
+    string_lit("obsidian/src/deckView.ts", _, _, Val),
+    contains(Val, "allow-scripts"),
+    contains(Val, "allow-same-origin").
+
+violation("obsidian/src/deckView.ts", 1, 1, "missing getResourcePath call") :-
+    file("obsidian/src/deckView.ts", _),
+    !deckview_uses_resource_path().
+
+violation("obsidian/src/deckView.ts", 1, 1, "missing allow-scripts allow-same-origin sandbox contract") :-
+    file("obsidian/src/deckView.ts", _),
+    !deckview_has_sandbox_attr().
+
+@law silmaril/obsidian-src-no-orchestration-vocab
+@severity error
+@message "Internal agent orchestration vocabulary must not appear in Obsidian plugin source strings or comments."
+@fix "Replace internal workflow terms with user-facing product terminology."
+@lang ts
+
+violation(File, Line, Col, Text) :-
+    comment(File, Line, Col, Text),
+    starts_with(File, "obsidian/src/"),
+    matches(Text, "(?i)(\\b(por|swarm|orchestrator|executor|idempotency key|authority grant|direct mode|delegated mode|red witness|prepared plan|sidequest|readiness gate|task id)\\b|/(prepare|implement|release)\\b)").
+
+violation(File, Line, Col, Text) :-
+    string_lit(File, Line, Col, Text),
+    starts_with(File, "obsidian/src/"),
+    matches(Text, "(?i)(\\b(por|swarm|orchestrator|executor|idempotency key|authority grant|direct mode|delegated mode|red witness|prepared plan|sidequest|readiness gate|task id)\\b|/(prepare|implement|release)\\b)").
+
+violation(File, Line, Col, Text) :-
+    comment(File, Line, Col, Text),
+    starts_with(File, "obsidian/src/"),
+    matches(Text, "\\b(TDD|RED|GREEN)\\b").
+
+violation(File, Line, Col, Text) :-
+    string_lit(File, Line, Col, Text),
+    starts_with(File, "obsidian/src/"),
+    matches(Text, "\\b(TDD|RED|GREEN)\\b").

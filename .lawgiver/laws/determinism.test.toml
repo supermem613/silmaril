@@ -1,0 +1,211 @@
+schema_version = 1
+laws = ["determinism.dl"]
+min_precision = 1.0
+min_recall = 1.0
+
+[[case]]
+name = "blocks Math.random and Date.now calls in pipeline"
+law = "silmaril/no-nondeterministic-calls"
+file = "src/pipeline/render.ts"
+code = """
+export function makeId() {
+  const a = Math.random();
+  const b = Date.now();
+  return `${a}-${b}`;
+}
+"""
+expect_lines = [2, 3]
+
+[[case]]
+name = "allows client-side Date.now inside browser script string literal"
+law = "silmaril/no-nondeterministic-calls"
+file = "src/presentation/toggle.ts"
+code = """
+export function script() {
+  return 'var started = Date.now(); console.log(Date.now() - started);';
+}
+"""
+expect = "pass"
+
+[[case]]
+name = "allows randomUUID in obsidian preview transport outside core pipeline"
+law = "silmaril/no-nondeterministic-calls"
+file = "obsidian/src/previewTransport.ts"
+code = """
+import { randomUUID } from 'node:crypto';
+export const nextPath = () => `${randomUUID()}.html`;
+"""
+expect = "pass"
+
+[[case]]
+name = "blocks createObjectURL and pathToFileURL in obsidian source"
+law = "silmaril/no-obsidian-banned-apis"
+file = "obsidian/src/deckView.ts"
+code = """
+import { pathToFileURL } from 'node:url';
+export function load(blob: Blob, p: string) {
+  const a = URL.createObjectURL(blob);
+  return a + pathToFileURL(p).href;
+}
+"""
+expect = "fail"
+expect_contains = "pathToFileURL"
+
+[[case]]
+name = "allows getResourcePath in obsidian source"
+law = "silmaril/no-obsidian-banned-apis"
+file = "obsidian/src/deckView.ts"
+code = """
+export function load(adapter: { getResourcePath(p: string): string }, p: string) {
+  return adapter.getResourcePath(p);
+}
+"""
+expect = "pass"
+
+[[case]]
+name = "blocks inline eslint-disable and ts-ignore in production source"
+law = "silmaril/no-inline-suppressions"
+file = "src/pipeline/parse.ts"
+code = """
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export const x: unknown = 1;
+// @ts-ignore
+export const y = 2;
+"""
+expect_lines = [1, 3]
+
+[[case]]
+name = "allows clean production code without suppressions"
+law = "silmaril/no-inline-suppressions"
+file = "src/pipeline/parse.ts"
+code = "export function parse(input: string): string { return input.trim(); }\n"
+expect = "pass"
+
+[[case]]
+name = "blocks test.only and describe.only"
+law = "silmaril/no-focused-tests"
+file = "test/unit/render.test.ts"
+code = """
+import { describe, test } from 'node:test';
+describe.only('render', () => {
+  test.only('works', () => {});
+});
+"""
+expect_lines = [2, 3]
+
+[[case]]
+name = "allows normal test and describe calls"
+law = "silmaril/no-focused-tests"
+file = "test/unit/render.test.ts"
+code = """
+import { describe, test } from 'node:test';
+describe('render', () => {
+  test('works', () => {});
+});
+"""
+expect = "pass"
+
+[[case]]
+name = "blocks new RegExp compiled inside loop in src"
+law = "silmaril/no-regex-in-loop"
+file = "src/pipeline/columns.ts"
+code = """
+export function scan(lines: string[], pattern: string) {
+  for (const line of lines) {
+    if (new RegExp(pattern).test(line)) {
+      return true;
+    }
+  }
+  return false;
+}
+"""
+expect_lines = [3]
+
+[[case]]
+name = "allows hoisted RegExp outside loop"
+law = "silmaril/no-regex-in-loop"
+file = "src/pipeline/columns.ts"
+code = """
+export function scan(lines: string[], pattern: string) {
+  const re = new RegExp(pattern);
+  for (const line of lines) {
+    if (re.test(line)) {
+      return true;
+    }
+  }
+  return false;
+}
+"""
+expect = "pass"
+
+[[case]]
+name = "passes impress.min.js inline contract in src/presentation/index.ts"
+law = "silmaril/impress-inline-contract"
+file = "src/presentation/index.ts"
+code = """
+import { readFileSync } from 'node:fs';
+let cached: string | undefined;
+export function loadImpress() {
+  cached ??= readFileSync(new URL("../../assets/vendor/impress.min.js", import.meta.url), "utf8");
+  return cached;
+}
+"""
+expect = "pass"
+
+[[case]]
+name = "fails when src/presentation/index.ts drops impress.min.js asset path"
+law = "silmaril/impress-inline-contract"
+file = "src/presentation/index.ts"
+code = """
+import { readFileSync } from 'node:fs';
+export function loadImpress(p: string) {
+  return readFileSync(p, "utf8");
+}
+"""
+expect = "fail"
+expect_contains = "impress.min.js"
+
+[[case]]
+name = "passes deckView getResourcePath and sandbox contract"
+law = "silmaril/obsidian-deckview-security-contract"
+file = "obsidian/src/deckView.ts"
+code = """
+export function mount(adapter: { getResourcePath(p: string): string }, iframe: HTMLIFrameElement, p: string) {
+  iframe.setAttribute('sandbox', 'allow-scripts allow-same-origin');
+  iframe.src = adapter.getResourcePath(p);
+}
+"""
+expect = "pass"
+
+[[case]]
+name = "fails when deckView drops allow-same-origin sandbox token"
+law = "silmaril/obsidian-deckview-security-contract"
+file = "obsidian/src/deckView.ts"
+code = """
+export function mount(adapter: { getResourcePath(p: string): string }, iframe: HTMLIFrameElement, p: string) {
+  iframe.setAttribute('sandbox', 'allow-scripts');
+  iframe.src = adapter.getResourcePath(p);
+}
+"""
+expect = "fail"
+expect_contains = "sandbox"
+
+[[case]]
+name = "blocks orchestration vocab in obsidian source comment and string"
+law = "silmaril/obsidian-src-no-orchestration-vocab"
+file = "obsidian/src/main.ts"
+code = """
+// Track active sidequest state
+export const label = 'Open POR readiness gate';
+"""
+expect_lines = [1, 2]
+
+[[case]]
+name = "allows clean product terminology in obsidian source"
+law = "silmaril/obsidian-src-no-orchestration-vocab"
+file = "obsidian/src/main.ts"
+code = """
+// Export portable slides and report preview progress
+export const label = 'Publish HTML presentation from active note';
+"""
+expect = "pass"

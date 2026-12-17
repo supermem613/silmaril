@@ -1,0 +1,119 @@
+@schema 1
+
+@law silmaril/fail-closed-config-parse
+@severity error
+@message "Configuration or workflow file failed to parse and cannot be verified."
+@fix "Fix the JSON, YAML, or TOML syntax error so fail-closed guards can inspect it."
+
+violation(File, Line, 1, Error) :-
+    data_parse_error(File, Line, Error).
+
+@law silmaril/ci-no-error-swallowing
+@severity error
+@message "GitHub Actions workflow swallows errors with continue-on-error or shell fallback."
+@fix "Remove continue-on-error: true, || true, ; true, and set +e so CI fails loudly."
+@lang yaml
+
+violation(File, Line, 1, ChildPath) :-
+    matches(File, "^\\.github/workflows/.*\\.ya?ml$"),
+    data_field(File, Line, _, "continue-on-error", ChildPath, "bool"),
+    data_scalar(File, _, ChildPath, "true", "bool").
+
+violation(File, Line, 1, ChildPath) :-
+    matches(File, "^\\.github/workflows/.*\\.ya?ml$"),
+    data_field(File, Line, _, "run", ChildPath, "string"),
+    data_scalar(File, _, ChildPath, Cmd, "string"),
+    matches(Cmd, "(\\|\\|\\s*true|;\\s*true|set\\s+\\+e)").
+
+@law silmaril/ci-required-steps
+@severity error
+@message "CI workflow is missing a required build, lint, test, or Lawgiver verification step."
+@fix "Keep npm run build, npm run lint, and npm test in ci.yml, and lawgiver test/enforce in lawgiver.yml."
+@lang yaml
+
+required_ci_cmd(".github/workflows/ci.yml", "npm run build").
+required_ci_cmd(".github/workflows/ci.yml", "npm run lint").
+required_ci_cmd(".github/workflows/ci.yml", "npm test").
+required_ci_cmd(".github/workflows/lawgiver.yml", "lawgiver test .lawgiver/laws").
+required_ci_cmd(".github/workflows/lawgiver.yml", "lawgiver enforce -U").
+
+ci_has_cmd(File, Pattern) :-
+    required_ci_cmd(File, Pattern),
+    data_field(File, _, _, "run", RunPath, "string"),
+    data_scalar(File, _, RunPath, Cmd, "string"),
+    contains(Cmd, Pattern).
+
+violation(File, 1, 1, Cmd) :-
+    file(File, "yaml"),
+    required_ci_cmd(File, Cmd),
+    !ci_has_cmd(File, Cmd).
+
+@law silmaril/tsconfig-strict
+@severity error
+@message "TypeScript configuration must keep compilerOptions.strict enabled."
+@fix "Set compilerOptions.strict to true in tsconfig.json and obsidian/tsconfig.json."
+@lang json
+
+strict_tsconfig("tsconfig.json").
+strict_tsconfig("obsidian/tsconfig.json").
+
+has_strict_true(File) :-
+    json_value(File, "compilerOptions.strict", "true").
+
+violation(File, 1, 1, "compilerOptions.strict must be true") :-
+    file(File, "json"),
+    strict_tsconfig(File),
+    !has_strict_true(File).
+
+@law silmaril/no-tsconfig-strict-downgrade
+@severity error
+@message "TypeScript strictness was weakened compared to the base ref."
+@fix "Keep compilerOptions.strict set to true."
+@lang json
+
+tsconfig_strict_current(File) :-
+    json_value(File, "compilerOptions.strict", "true").
+
+violation(File, 1, 1, "compilerOptions.strict") :-
+    file(File, "json"),
+    matches(File, "^(tsconfig\\.json|obsidian/tsconfig\\.json)$"),
+    git_base_data_value(File, "compilerOptions.strict", "true"),
+    !tsconfig_strict_current(File).
+
+@law silmaril/package-lint-contract
+@severity error
+@message "package.json lint and prebuild scripts must run both eslint and tsc --noEmit."
+@fix "Keep eslint and tsc --noEmit in scripts.lint and scripts.prebuild in package.json."
+@lang json
+
+pkg_lint_has_eslint() :-
+    json_value("package.json", "scripts.lint", Val),
+    contains(Val, "eslint").
+
+pkg_lint_has_tsc() :-
+    json_value("package.json", "scripts.lint", Val),
+    contains(Val, "tsc --noEmit").
+
+pkg_prebuild_has_eslint() :-
+    json_value("package.json", "scripts.prebuild", Val),
+    contains(Val, "eslint").
+
+pkg_prebuild_has_tsc() :-
+    json_value("package.json", "scripts.prebuild", Val),
+    contains(Val, "tsc --noEmit").
+
+violation("package.json", 1, 1, "scripts.lint must run eslint") :-
+    file("package.json", "json"),
+    !pkg_lint_has_eslint().
+
+violation("package.json", 1, 1, "scripts.lint must run tsc --noEmit") :-
+    file("package.json", "json"),
+    !pkg_lint_has_tsc().
+
+violation("package.json", 1, 1, "scripts.prebuild must run eslint") :-
+    file("package.json", "json"),
+    !pkg_prebuild_has_eslint().
+
+violation("package.json", 1, 1, "scripts.prebuild must run tsc --noEmit") :-
+    file("package.json", "json"),
+    !pkg_prebuild_has_tsc().

@@ -1,0 +1,136 @@
+@schema 1
+
+@law silmaril/obsidian-manifest-contract
+@severity error
+@message "obsidian/manifest.json and obsidian/versions.json must satisfy Obsidian plugin release invariants."
+@fix "Set id to silmaril-obsidian, isDesktopOnly to true, valid semver version/minAppVersion, and map version -> minAppVersion in obsidian/versions.json."
+@lang json
+
+manifest_has_expected_id() :-
+    json_value("obsidian/manifest.json", "id", "silmaril-obsidian").
+
+manifest_is_desktop_only() :-
+    json_value("obsidian/manifest.json", "isDesktopOnly", "true").
+
+manifest_has_semver_version() :-
+    json_value("obsidian/manifest.json", "version", Ver),
+    matches(Ver, "^[0-9]+\\.[0-9]+\\.[0-9]+$").
+
+manifest_has_semver_min_app() :-
+    json_value("obsidian/manifest.json", "minAppVersion", MinApp),
+    matches(MinApp, "^[0-9]+\\.[0-9]+\\.[0-9]+$").
+
+versions_matches_manifest() :-
+    json_value("obsidian/manifest.json", "version", Ver),
+    json_value("obsidian/manifest.json", "minAppVersion", MinApp),
+    json_value("obsidian/versions.json", Ver, MinApp).
+
+violation("obsidian/manifest.json", 1, 1, "id must be silmaril-obsidian") :-
+    file("obsidian/manifest.json", "json"),
+    !manifest_has_expected_id().
+
+violation("obsidian/manifest.json", 1, 1, "isDesktopOnly must be true") :-
+    file("obsidian/manifest.json", "json"),
+    !manifest_is_desktop_only().
+
+violation("obsidian/manifest.json", 1, 1, "version must be X.Y.Z semver") :-
+    file("obsidian/manifest.json", "json"),
+    !manifest_has_semver_version().
+
+violation("obsidian/manifest.json", 1, 1, "minAppVersion must be X.Y.Z semver") :-
+    file("obsidian/manifest.json", "json"),
+    !manifest_has_semver_min_app().
+
+violation("obsidian/versions.json", 1, 1, "versions.json entry missing or mismatched for manifest version") :-
+    file("obsidian/manifest.json", "json"),
+    file("obsidian/versions.json", "json"),
+    !versions_matches_manifest().
+
+@law silmaril/obsidian-required-files
+@severity error
+@message "Required Obsidian plugin distribution support file is missing."
+@fix "Restore LICENSE and obsidian/install-plugin.ps1."
+
+violation("obsidian/manifest.json", 1, 1, "missing LICENSE") :-
+    repo_file("obsidian/manifest.json"),
+    !repo_file("LICENSE").
+
+violation("obsidian/manifest.json", 1, 1, "missing obsidian/install-plugin.ps1") :-
+    repo_file("obsidian/manifest.json"),
+    !repo_file("obsidian/install-plugin.ps1").
+
+@law silmaril/obsidian-release-workflow
+@severity error
+@message "Obsidian plugin release workflow violates tag, build, verification, or asset contract."
+@fix "Keep obsidian-v* tag trigger, verify-manifest.mjs, plugin build, main.js/manifest.json/styles.css assets, and exclude npm publish or worker.js."
+@lang yaml
+
+release_has_tag_trigger() :-
+    yaml_value(".github/workflows/obsidian-plugin-release.yml", Key, Val),
+    contains(Key, "tags"),
+    Val == "obsidian-v*".
+
+release_has_install_step() :-
+    data_field(".github/workflows/obsidian-plugin-release.yml", _, _, "run", RunPath, "string"),
+    data_scalar(".github/workflows/obsidian-plugin-release.yml", _, RunPath, Cmd, "string"),
+    contains(Cmd, "npm install --prefix obsidian --no-package-lock").
+
+release_has_manifest_verify() :-
+    data_field(".github/workflows/obsidian-plugin-release.yml", _, _, "run", RunPath, "string"),
+    data_scalar(".github/workflows/obsidian-plugin-release.yml", _, RunPath, Cmd, "string"),
+    contains(Cmd, "node obsidian/scripts/verify-manifest.mjs \"${{ github.ref_name }}\"").
+
+release_has_build_step() :-
+    data_field(".github/workflows/obsidian-plugin-release.yml", _, _, "run", RunPath, "string"),
+    data_scalar(".github/workflows/obsidian-plugin-release.yml", _, RunPath, Cmd, "string"),
+    contains(Cmd, "npm run build --prefix obsidian").
+
+release_has_gh_release_action() :-
+    data_field(".github/workflows/obsidian-plugin-release.yml", _, _, "uses", UsesPath, "string"),
+    data_scalar(".github/workflows/obsidian-plugin-release.yml", _, UsesPath, Uses, "string"),
+    contains(Uses, "softprops/action-gh-release@v2").
+
+required_release_asset("obsidian/main.js").
+required_release_asset("obsidian/manifest.json").
+required_release_asset("obsidian/styles.css").
+
+release_has_asset(Asset) :-
+    required_release_asset(Asset),
+    data_field(".github/workflows/obsidian-plugin-release.yml", _, _, "files", FilesPath, "string"),
+    data_scalar(".github/workflows/obsidian-plugin-release.yml", _, FilesPath, Files, "string"),
+    contains(Files, Asset).
+
+violation(".github/workflows/obsidian-plugin-release.yml", 1, 1, "missing obsidian-v* push tag trigger") :-
+    file(".github/workflows/obsidian-plugin-release.yml", "yaml"),
+    !release_has_tag_trigger().
+
+violation(".github/workflows/obsidian-plugin-release.yml", 1, 1, "missing obsidian npm install step") :-
+    file(".github/workflows/obsidian-plugin-release.yml", "yaml"),
+    !release_has_install_step().
+
+violation(".github/workflows/obsidian-plugin-release.yml", 1, 1, "missing verify-manifest.mjs tag verification step") :-
+    file(".github/workflows/obsidian-plugin-release.yml", "yaml"),
+    !release_has_manifest_verify().
+
+violation(".github/workflows/obsidian-plugin-release.yml", 1, 1, "missing obsidian build step") :-
+    file(".github/workflows/obsidian-plugin-release.yml", "yaml"),
+    !release_has_build_step().
+
+violation(".github/workflows/obsidian-plugin-release.yml", 1, 1, "missing softprops/action-gh-release@v2 step") :-
+    file(".github/workflows/obsidian-plugin-release.yml", "yaml"),
+    !release_has_gh_release_action().
+
+violation(".github/workflows/obsidian-plugin-release.yml", 1, 1, Asset) :-
+    file(".github/workflows/obsidian-plugin-release.yml", "yaml"),
+    required_release_asset(Asset),
+    !release_has_asset(Asset).
+
+violation(".github/workflows/obsidian-plugin-release.yml", Line, 1, "obsidian release workflow must not run npm publish") :-
+    data_field(".github/workflows/obsidian-plugin-release.yml", Line, _, "run", RunPath, "string"),
+    data_scalar(".github/workflows/obsidian-plugin-release.yml", _, RunPath, Cmd, "string"),
+    contains(Cmd, "npm publish").
+
+violation(".github/workflows/obsidian-plugin-release.yml", Line, 1, "obsidian release workflow must not upload obsidian/worker.js") :-
+    data_field(".github/workflows/obsidian-plugin-release.yml", Line, _, "files", FilesPath, "string"),
+    data_scalar(".github/workflows/obsidian-plugin-release.yml", _, FilesPath, Files, "string"),
+    contains(Files, "obsidian/worker.js").
