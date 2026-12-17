@@ -417,16 +417,16 @@ Silmaril includes a built-in, zero-runtime-dependency isometric drawing engine i
 
 - **Top-level options**:
   - `title`: optional accessible label and `<figcaption>` beneath the diagram.
-  - `width`: SVG pixel width (`120`–`1600`, default `560`).
+  - `width`: SVG pixel width (`120`–`1600`) or `"auto"` (default `"auto"`, sizes proportionally to the projected scene and side-label column up to the slide card width).
   - `pad`: outer margin in pixels (`0`–`120`, default `16`).
   - `parts`: list of 3D solids (`box`, `cylinder`, `enclosure`, `extrude`) depth-sorted automatically via topological painter's order.
   - `layers`: shorthand for an exploded vertical stack of equal-footprint slabs ordered from **bottom (`z = 0`) to top**, with automatic right-side leader callouts (`w`, `d`, `h`, `gap`, `r`).
-  - `cables`: ground-plane routing paths painted beneath solids using either `{ from, to, state }` (auto-routed orthogonal L-connector between part IDs) or explicit `{ points: [[x, y, z?], ...], state }`.
+  - `cables`: ground-plane routing paths painted beneath solids using either `{ from, to, state }` (auto-routed orthogonal connector avoiding intermediate solids, collinear overlap, and horizontal side leaders) or explicit `{ points: [[x, y, z?], ...], state }`.
   - `labels`: standalone callouts (`name`, `value`, `target` or `[x, y, z]`, `placement: top | side`, `side: auto | start | end`). Any part can also declare an inline `label: { name, value }`.
 - **Primitives** (`parts[].type`, default `box`):
   - `box` (alias `slab`): solid prism (`x, y, z, w, d, h`, optional corner radius `r`, optional `detail: { vents, panel, light }`).
   - `cylinder` (aliases `disk`, `database`): circular solid (`x, y, z, radius, h`, optional `stack`, `gap`, `ring: true`).
-  - `enclosure` (aliases `openBox`, `tray`): hollow box with clipped interior (`x, y, z, w, d, h, wall, floor`, plus local-coordinate `children` of type `box` or `rising`).
+  - `enclosure` (aliases `openBox`, `tray`): hollow box with clipped interior (`x, y, z, w, d, h, wall, floor`, plus local-coordinate `children` of type `box` or `rising`; `rising` children support `sink` from `0` to `1` and opt-in `groove: true` for a top pull-latch recess).
   - `extrude` (alias `polygon`): arbitrary ground footprint (`points: [[x, y], ...], z, h`).
 - **Semantic states** (`state`, default `normal`):
   - `normal`: neutral structural shading.

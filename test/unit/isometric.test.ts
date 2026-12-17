@@ -637,3 +637,482 @@ test("invalid and oversized iso inputs return escaped error blocks without affec
   assert.match(second, /<figure class="silmaril-iso">/);
   assert.equal(renderIsoBlock(valid, "d1"), baseline);
 });
+
+const WORK_ORDER_SPEC = `
+title: Scoped work-order contract
+width: 880
+parts:
+  - id: order
+    type: enclosure
+    x: 0
+    y: 146
+    w: 106
+    d: 72
+    h: 22
+    wall: 4
+    floor: 4
+    state: normal
+    detail:
+      panel: front
+    children:
+      - id: failing
+        type: rising
+        x: 6
+        y: 8
+        w: 36
+        d: 48
+        h: 22
+        r: 2
+        sink: 0.1
+        state: on
+        label:
+          name: Failing Cases
+          value: fix target
+      - id: protected
+        type: rising
+        x: 56
+        y: 8
+        w: 36
+        d: 48
+        h: 22
+        r: 2
+        sink: 0.1
+        state: normal
+        label:
+          name: Protected Cases
+          value: must stay green
+  - id: worker
+    x: 144
+    y: 78
+    w: 62
+    d: 50
+    h: 26
+    r: 3
+    state: on
+    detail:
+      vents: 6
+      panel: front
+      light: on
+    label:
+      name: Scoped Worker
+      value: scoped paths + budget
+  - id: diff
+    x: 248
+    y: 0
+    w: 54
+    d: 36
+    h: 20
+    r: 3
+    state: on
+    detail:
+      light: on
+    label:
+      name: Candidate Diff
+      value: passes local checks
+  - id: stop
+    x: 268
+    y: 58
+    w: 54
+    d: 36
+    h: 14
+    r: 3
+    state: partial
+    detail:
+      light: off
+    label:
+      name: Clean Stop
+      value: stop with reason
+cables:
+  - from: order
+    to: worker
+    state: on
+  - from: worker
+    to: diff
+    state: on
+  - from: worker
+    to: stop
+    state: partial
+`;
+
+const SANDBOX_FLOOR_SPEC = `
+title: Sandboxed inner-loop floor
+width: 880
+parts:
+  - id: identity
+    x: 0
+    y: 170
+    w: 50
+    d: 40
+    h: 22
+    r: 3
+    state: on
+    detail:
+      panel: front
+      light: on
+    label:
+      name: Managed Identity
+      value: 1ES Agency / App
+  - id: sandbox
+    type: enclosure
+    x: 88
+    y: 74
+    w: 152
+    d: 82
+    h: 26
+    wall: 5
+    floor: 4
+    state: normal
+    detail:
+      vents: 10
+      light: on
+    label:
+      name: OS Sandbox
+      value: copilot-incognito
+      placement: side
+    children:
+      - id: worktree
+        type: rising
+        x: 6
+        y: 8
+        w: 36
+        d: 56
+        h: 22
+        r: 2
+        sink: 0.15
+        state: on
+        label:
+          name: Clean Worktree
+          value: cold git start
+      - id: sdk
+        type: rising
+        x: 56
+        y: 8
+        w: 36
+        d: 56
+        h: 28
+        r: 2
+        sink: 0.05
+        state: on
+        label:
+          name: Copilot SDK
+          value: empty COPILOT_HOME
+      - id: cli
+        type: rising
+        x: 106
+        y: 8
+        w: 32
+        d: 56
+        h: 18
+        r: 2
+        sink: 0.25
+        state: partial
+        label:
+          name: Repo CLI
+          value: build + test
+  - id: checks
+    type: cylinder
+    x: 286
+    y: 8
+    radius: 21
+    h: 9
+    stack: 3
+    gap: 3
+    ring: true
+    state: normal
+    label:
+      name: Protected Checks
+      value: read-only fixtures
+cables:
+  - from: identity
+    to: sandbox
+    state: on
+  - from: sandbox
+    to: checks
+    state: normal
+`;
+
+interface ParsedTopLabel {
+  readonly leaderX: number;
+  readonly leaderY1: number;
+  readonly leaderY2: number;
+  readonly textX: number;
+  readonly textTopY: number;
+  readonly textBottomY: number;
+  readonly left: number;
+  readonly right: number;
+  readonly name: string;
+}
+
+function extractTopLabels(svg: string): ParsedTopLabel[] {
+  const results: ParsedTopLabel[] = [];
+  const labelPattern = /<line class="leader" x1="([^"]+)" y1="([^"]+)" x2="([^"]+)" y2="([^"]+)"\/><circle class="anchor"[^>]+>([\s\S]*?)(?=<line class="leader"|<path class="leader"|<\/svg>)/g;
+  for (const match of svg.matchAll(labelPattern)) {
+    const x1 = Number(match[1]);
+    const y1 = Number(match[2]);
+    const y2 = Number(match[4]);
+    // Skip horizontal side leaders (y1 === y2).
+    if (Math.abs(y1 - y2) < 0.5) {
+      continue;
+    }
+    const textChunk = match[5];
+    const texts = [...textChunk.matchAll(/<text class="(name|value)" x="([^"]+)" y="([^"]+)" text-anchor="(start|end)"[^>]*>([^<]+)<\/text>/g)];
+    assert.ok(texts.length >= 1, "expected at least one text element per top leader");
+    const anchor = texts[0][4];
+    const textX = Number(texts[0][2]);
+    let maxWidth = 0;
+    let minBaseline = Infinity;
+    let maxBaseline = -Infinity;
+    for (const t of texts) {
+      const w = t[5].length * 6.8;
+      if (w > maxWidth) {
+        maxWidth = w;
+      }
+      const y = Number(t[3]);
+      if (y < minBaseline) {
+        minBaseline = y;
+      }
+      if (y > maxBaseline) {
+        maxBaseline = y;
+      }
+    }
+    const left = anchor === "end" ? textX - maxWidth : textX;
+    const right = anchor === "end" ? textX : textX + maxWidth;
+    results.push({
+      leaderX: x1,
+      leaderY1: y1,
+      leaderY2: y2,
+      textX,
+      textTopY: minBaseline - 11,
+      textBottomY: maxBaseline + 3,
+      left,
+      right,
+      name: texts[0][5],
+    });
+  }
+  return results;
+}
+
+function parseSvgPolyline(d: string): Array<readonly [number, number]> {
+  return [...d.matchAll(/[ML](-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)/g)].map((m) => [Number(m[1]), Number(m[2])] as const);
+}
+
+function segmentsIntersect(
+  a0: readonly [number, number],
+  a1: readonly [number, number],
+  b0: readonly [number, number],
+  b1: readonly [number, number],
+): boolean {
+  const cross = (o: readonly [number, number], p: readonly [number, number], q: readonly [number, number]): number =>
+    (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0]);
+  const d1 = cross(a0, a1, b0);
+  const d2 = cross(a0, a1, b1);
+  const d3 = cross(b0, b1, a0);
+  const d4 = cross(b0, b1, a1);
+  return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0));
+}
+
+test("top label vertical leaders attach beside text and never cross lower-tier labels", () => {
+  for (const [label, source] of [["work-order", WORK_ORDER_SPEC], ["sandbox-floor", SANDBOX_FLOOR_SPEC]] as const) {
+    const svg = renderIsoSvg(parseIsoSpec(source), label);
+    const topLabels = extractTopLabels(svg);
+    assert.equal(topLabels.length, 5, `${label}: expected 5 top labels`);
+
+    for (const item of topLabels) {
+      assert.ok(
+        item.leaderY2 <= item.textTopY + 6,
+        `${label} (${item.name}): leader top y2=${item.leaderY2} must rise alongside text top=${item.textTopY}, not stop below the tier`,
+      );
+    }
+
+    for (let i = 0; i < topLabels.length; i += 1) {
+      for (let j = 0; j < topLabels.length; j += 1) {
+        if (i === j) {
+          continue;
+        }
+        const upper = topLabels[i];
+        const other = topLabels[j];
+        // Check if upper's vertical leader segment [leaderY2, leaderY1] passes vertically through other's text band.
+        if (upper.leaderY2 < other.textBottomY && upper.leaderY1 > other.textTopY) {
+          assert.ok(
+            upper.leaderX < other.left - 2 || upper.leaderX > other.right + 2,
+            `${label}: vertical leader of "${upper.name}" (x=${upper.leaderX}, y=${upper.leaderY2}..${upper.leaderY1}) crosses text of "${other.name}" (x=${other.left.toFixed(1)}..${other.right.toFixed(1)}, y=${other.textTopY}..${other.textBottomY})`,
+          );
+        }
+      }
+    }
+  }
+});
+
+test("auto-routed cables avoid intermediate solids, collinear overlap, and horizontal side leaders", () => {
+  const workOrderSvg = renderIsoSvg(parseIsoSpec(WORK_ORDER_SPEC), "work-order-cables");
+  const cablePaths = [...workOrderSvg.matchAll(/<path class="cable[^"]*" d="([^"]+)"\/>/g)].map((m) => parseSvgPolyline(m[1]));
+  assert.equal(cablePaths.length, 3, "expected 3 cables in work-order diagram");
+
+  // Cable 1 (worker -> diff) and Cable 2 (worker -> stop) share the worker origin; they must not share an intermediate elbow direction.
+  const workerToDiff = cablePaths[1];
+  const workerToStop = cablePaths[2];
+  assert.equal(workerToDiff.length, 3);
+  assert.equal(workerToStop.length, 3);
+  const diffDirY = workerToDiff[1][1] - workerToDiff[0][1];
+  const stopDirY = workerToStop[1][1] - workerToStop[0][1];
+  assert.ok(
+    diffDirY < 0 && stopDirY > 0,
+    `worker->diff must route up-right around stop (dy=${diffDirY}) while worker->stop routes down-right (dy=${stopDirY})`,
+  );
+
+  // In sandbox-floor, the sandbox->checks cable must not cross OS Sandbox's horizontal side leader.
+  const sandboxSvg = renderIsoSvg(parseIsoSpec(SANDBOX_FLOOR_SPEC), "sandbox-cables");
+  const sandboxCables = [...sandboxSvg.matchAll(/<path class="cable[^"]*" d="([^"]+)"\/>/g)].map((m) => parseSvgPolyline(m[1]));
+  const sideLeaderMatch = sandboxSvg.match(/<line class="leader" x1="([^"]+)" y1="([^"]+)" x2="([^"]+)" y2="\2"\/>/);
+  assert.ok(sideLeaderMatch, "expected horizontal side leader for OS Sandbox");
+  const sideA: readonly [number, number] = [Number(sideLeaderMatch[1]), Number(sideLeaderMatch[2])];
+  const sideB: readonly [number, number] = [Number(sideLeaderMatch[3]), Number(sideLeaderMatch[2])];
+
+  for (const pts of sandboxCables) {
+    for (let s = 0; s < pts.length - 1; s += 1) {
+      assert.equal(
+        segmentsIntersect(pts[s], pts[s + 1], sideA, sideB),
+        false,
+        `cable segment (${pts[s]})->(${pts[s + 1]}) must not cross horizontal side leader (${sideA})->(${sideB})`,
+      );
+    }
+  }
+});
+
+test("front panel detail spans available face slot and keeps clear of front status light", () => {
+  const soloPanelSvg = renderIsoSvg(
+    parseIsoSpec(`
+width: 560
+parts:
+  - id: chassis
+    x: 0
+    y: 0
+    w: 106
+    d: 72
+    h: 22
+    detail:
+      panel: front
+`),
+    "solo-panel",
+  );
+  const faceMatch = soloPanelSvg.match(/<path class="left" d="([^"]+)"\/>/);
+  const panelMatch = soloPanelSvg.match(/<path class="etch" d="([^"]+)"\/>/);
+  assert.ok(faceMatch && panelMatch, "expected front face and panel etch path");
+  const faceXs = parseSvgPolyline(faceMatch[1]).map((p) => p[0]);
+  const panelXs = parseSvgPolyline(panelMatch[1]).map((p) => p[0]);
+  const faceSpan = Math.max(...faceXs) - Math.min(...faceXs);
+  const panelSpan = Math.max(...panelXs) - Math.min(...panelXs);
+  assert.ok(
+    panelSpan >= faceSpan * 0.65,
+    `solo front panel width (${panelSpan.toFixed(1)}) should span most of the front face (${faceSpan.toFixed(1)})`,
+  );
+
+  const lightAndPanelSvg = renderIsoSvg(
+    parseIsoSpec(`
+width: 560
+parts:
+  - id: identity
+    x: 0
+    y: 0
+    w: 50
+    d: 40
+    h: 22
+    detail:
+      panel: front
+      light: on
+`),
+    "light-and-panel",
+  );
+  const lightMatch = lightAndPanelSvg.match(/<path class="light" d="([^"]+)"\/>/);
+  const lpPanelMatch = lightAndPanelSvg.match(/<path class="etch" d="([^"]+)"\/>/);
+  assert.ok(lightMatch && lpPanelMatch, "expected light and panel paths");
+  const lightMaxX = Math.max(...parseSvgPolyline(lightMatch[1]).map((p) => p[0]));
+  const panelMinX = Math.min(...parseSvgPolyline(lpPanelMatch[1]).map((p) => p[0]));
+  assert.ok(
+    panelMinX > lightMaxX + 2,
+    `front panel left edge (${panelMinX.toFixed(1)}) must clear status light right edge (${lightMaxX.toFixed(1)})`,
+  );
+});
+
+test("rising enclosure children omit top groove by default and emit it when groove: true is set", () => {
+  const defaultSvg = renderIsoSvg(
+    parseIsoSpec(`
+width: 480
+parts:
+  - id: bay
+    type: enclosure
+    x: 0
+    y: 0
+    w: 80
+    d: 60
+    h: 24
+    wall: 4
+    floor: 4
+    children:
+      - { type: rising, x: 8, y: 8, w: 30, d: 36, h: 20, sink: 0.1 }
+`),
+    "groove-default",
+  );
+  assert.doesNotMatch(defaultSvg, /<path class="etch"/, "rising child must not emit an unrequested top groove by default");
+
+  const optInSvg = renderIsoSvg(
+    parseIsoSpec(`
+width: 480
+parts:
+  - id: bay
+    type: enclosure
+    x: 0
+    y: 0
+    w: 80
+    d: 60
+    h: 24
+    wall: 4
+    floor: 4
+    children:
+      - { type: rising, x: 8, y: 8, w: 30, d: 36, h: 20, sink: 0.1, groove: true }
+`),
+    "groove-opt-in",
+  );
+  assert.match(optInSvg, /<path class="etch"/, "rising child with groove: true must emit top pull-latch etch");
+});
+
+test("width accepts 'auto' (and defaults to auto) to size diagrams proportionally to their geometry", () => {
+  const parsedAuto = parseIsoSpec(`
+width: auto
+parts:
+  - { id: a, x: 0, y: 0, w: 40, d: 30, h: 16 }
+`);
+  assert.equal(parsedAuto.width, "auto");
+
+  const parsedUpper = parseIsoSpec(`
+width: AUTO
+parts:
+  - { id: a, x: 0, y: 0, w: 40, d: 30, h: 16 }
+`);
+  assert.equal(parsedUpper.width, "auto");
+
+  assert.throws(
+    () => parseIsoSpec(`width: wide\nparts:\n  - { x: 0, y: 0, w: 40, d: 30, h: 16 }\n`),
+    /width/i,
+  );
+
+  const smallSvg = renderIsoSvg(
+    parseIsoSpec(`
+width: auto
+parts:
+  - { id: a, x: 0, y: 0, w: 46, d: 34, h: 16 }
+  - { id: b, x: 76, y: 0, w: 46, d: 34, h: 16 }
+`),
+    "auto-small",
+  );
+  const wideSvg = renderIsoSvg(
+    parseIsoSpec(WORK_ORDER_SPEC.replace("width: 880", "width: auto")),
+    "auto-wide",
+  );
+
+  const smallW = Number(smallSvg.match(/viewBox="0 0 (\d+(?:\.\d+)?) /)?.[1]);
+  const wideW = Number(wideSvg.match(/viewBox="0 0 (\d+(?:\.\d+)?) /)?.[1]);
+  assert.ok(smallW >= 300 && smallW <= 460, `compact 2-part auto width should be compact, got ${smallW}`);
+  assert.ok(wideW >= 760 && wideW <= 880, `wide 4-stage auto width should expand up to slide card width, got ${wideW}`);
+  assert.ok(wideW > smallW, `wide scene (${wideW}) must auto-size wider than compact scene (${smallW})`);
+});

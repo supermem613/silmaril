@@ -136,9 +136,11 @@ export interface IsoLabelSpec {
   readonly placement: IsoLabelPlacement;
 }
 
+export type IsoWidth = number | "auto";
+
 export interface IsoSpec {
   readonly title?: string;
-  readonly width: number;
+  readonly width: IsoWidth;
   readonly pad: number;
   readonly parts: readonly IsoPart[];
   readonly cables: readonly IsoCable[];
@@ -156,7 +158,13 @@ const MAX_ISO_STACK = 24;
 const MAX_COORDINATE = 100_000;
 const MIN_ISO_WIDTH = 120;
 const MAX_ISO_WIDTH = 1_600;
-const DEFAULT_ISO_WIDTH = 560;
+// Auto-width constants are calibrated from 7 real diagrams (world spanX 134-459, spanY 94-210)
+// and Silmaril's .engineering-card inner width (1000px minus 2 * 3.5rem padding = 888px).
+const AUTO_ISO_TARGET_SCALE = 2;
+const AUTO_ISO_MIN_WIDTH = 320;
+const AUTO_ISO_MAX_WIDTH = 880;
+const AUTO_ISO_MAX_GEOMETRY_HEIGHT = 420;
+const COS30 = Math.sqrt(3) / 2;
 const DEFAULT_ISO_PAD = 16;
 const MAX_ISO_PAD = 120;
 const TOP_LABEL_ROW_PX = 36;
@@ -413,7 +421,7 @@ function parseEnclosureChild(raw: unknown, prefix: string): IsoEnclosureChild {
     const defaultSink = state === "off" ? 1 : state === "partial" ? 0.5 : 0;
     const sinkRaw = readNumber(raw.sink, `${prefix}.sink`, defaultSink);
     const sink = Math.min(1, Math.max(0, sinkRaw));
-    const groove = raw.groove !== false;
+    const groove = raw.groove === true;
     return { kind: "rising", id, x, y, w, d, h, r, sink, state, groove, label };
   }
   if (type === "box" || type === "slab") {
@@ -677,8 +685,18 @@ export function parseIsoSpec(source: string): IsoSpec {
   }
 
   const title = readOptionalString(parsed.title, "title");
-  const rawWidth = readPositive(parsed.width, "width", DEFAULT_ISO_WIDTH);
-  const width = Math.min(MAX_ISO_WIDTH, Math.max(MIN_ISO_WIDTH, Math.round(rawWidth)));
+  let width: IsoWidth;
+  if (parsed.width === undefined || parsed.width === null) {
+    width = "auto";
+  } else if (typeof parsed.width === "string") {
+    if (parsed.width.trim().toLowerCase() !== "auto") {
+      throw new Error('Field "width" must be a positive number or "auto".');
+    }
+    width = "auto";
+  } else {
+    const rawWidth = readPositive(parsed.width, "width");
+    width = Math.min(MAX_ISO_WIDTH, Math.max(MIN_ISO_WIDTH, Math.round(rawWidth)));
+  }
   const rawPad = readNonNegative(parsed.pad, "pad", DEFAULT_ISO_PAD);
   const pad = Math.min(MAX_ISO_PAD, Math.round(rawPad));
 
@@ -843,61 +861,63 @@ function renderBoxFaceDetail(k: IsoProjection, box: IsoBox, detail: IsoFaceDetai
       [sideX, y0, za],
     ]);
 
-  if (detail.vents === "front" || detail.vents === "both") {
-    if (w >= 28 && h >= 10) {
-      const startX = x + Math.round(w * 0.45);
-      const endX = x + w - 8;
-      if (detail.ventCount && endX > startX) {
-        const count = detail.ventCount;
-        const step = count > 1 ? (endX - startX) / (count - 1) : 0;
-        for (let i = 0; i < count; i += 1) {
-          const vx = startX + i * step;
-          etch += k.seg(k.iso(vx, frontY, zLow), k.iso(vx, frontY, zHigh));
-        }
-      } else {
-        const step = Math.max(4, Math.round((endX - startX) / Math.min(14, Math.max(4, Math.floor((endX - startX) / 5)))));
-        for (let vx = startX; vx <= endX; vx += step) {
-          etch += k.seg(k.iso(vx, frontY, zLow), k.iso(vx, frontY, zHigh));
-        }
+  const hasFrontVents = (detail.vents === "front" || detail.vents === "both") && w >= 28 && h >= 10;
+  const frontVentStartX = x + Math.round(w * 0.45);
+  if (hasFrontVents) {
+    const endX = x + w - 8;
+    if (detail.ventCount && endX > frontVentStartX) {
+      const count = detail.ventCount;
+      const step = count > 1 ? (endX - frontVentStartX) / (count - 1) : 0;
+      for (let i = 0; i < count; i += 1) {
+        const vx = frontVentStartX + i * step;
+        etch += k.seg(k.iso(vx, frontY, zLow), k.iso(vx, frontY, zHigh));
+      }
+    } else {
+      const step = Math.max(4, Math.round((endX - frontVentStartX) / Math.min(14, Math.max(4, Math.floor((endX - frontVentStartX) / 5)))));
+      for (let vx = frontVentStartX; vx <= endX; vx += step) {
+        etch += k.seg(k.iso(vx, frontY, zLow), k.iso(vx, frontY, zHigh));
       }
     }
   }
-  if (detail.vents === "side" || detail.vents === "both") {
-    if (d >= 36 && h >= 10) {
-      const startY = y + Math.round(d * 0.45);
-      const endY = y + d - 8;
-      const step = Math.max(4, Math.round((endY - startY) / Math.min(14, Math.max(4, Math.floor((endY - startY) / 5)))));
-      for (let vy = startY; vy <= endY; vy += step) {
-        etch += k.seg(k.iso(sideX, vy, zLow), k.iso(sideX, vy, zHigh));
-      }
+  const hasSideVents = (detail.vents === "side" || detail.vents === "both") && d >= 36 && h >= 10;
+  const sideVentStartY = y + Math.round(d * 0.45);
+  if (hasSideVents) {
+    const endY = y + d - 8;
+    const step = Math.max(4, Math.round((endY - sideVentStartY) / Math.min(14, Math.max(4, Math.floor((endY - sideVentStartY) / 5)))));
+    for (let vy = sideVentStartY; vy <= endY; vy += step) {
+      etch += k.seg(k.iso(sideX, vy, zLow), k.iso(sideX, vy, zHigh));
     }
   }
 
+  const hasLight = Boolean(detail.light && w >= 16 && h >= 8);
+  const lightX0 = x + Math.min(10, Math.max(4, Math.round(w * 0.06)));
+  const lightSize = Math.min(4, Math.max(2.5, Math.round(h * 0.2)));
+  if (hasLight) {
+    const lz0 = z + (h - lightSize) * 0.5;
+    const lightClass = detail.light === "on" ? "light" : "light-off";
+    extra += `<path class="${lightClass}" d="${frontRect(lightX0, lightX0 + lightSize, lz0, lz0 + lightSize)}"/>`;
+  }
+
+  // Size front and side panels to fill the available slot clear of any status light and vent bank.
   if (detail.panel === "front" || detail.panel === "both") {
     if (w >= 26 && h >= 10) {
-      const px0 = x + Math.min(20, Math.round(w * 0.14));
-      const px1 = Math.min(x + w - 6, px0 + Math.min(28, Math.round(w * 0.24)));
-      if (px1 > px0 + 4) {
+      const insetX = Math.min(14, Math.max(6, Math.round(w * 0.1)));
+      const px0 = hasLight ? Math.max(x + insetX, Math.ceil(lightX0 + lightSize + 4)) : x + insetX;
+      const px1 = hasFrontVents ? frontVentStartX - 5 : x + w - insetX;
+      if (px1 >= px0 + 6) {
         etch += frontRect(px0, px1, zLow, zHigh);
       }
     }
   }
   if (detail.panel === "side" || detail.panel === "both") {
     if (d >= 26 && h >= 10) {
-      const py0 = y + Math.min(12, Math.round(d * 0.12));
-      const py1 = Math.min(y + d - 6, py0 + Math.min(30, Math.round(d * 0.3)));
-      if (py1 > py0 + 4) {
+      const insetY = Math.min(14, Math.max(6, Math.round(d * 0.1)));
+      const py0 = y + insetY;
+      const py1 = hasSideVents ? sideVentStartY - 5 : y + d - insetY;
+      if (py1 >= py0 + 6) {
         etch += sideRect(py0, py1, zLow, zHigh);
       }
     }
-  }
-
-  if (detail.light && w >= 16 && h >= 8) {
-    const lx0 = x + Math.min(10, Math.max(4, Math.round(w * 0.06)));
-    const size = Math.min(4, Math.max(2.5, Math.round(h * 0.2)));
-    const lz0 = z + (h - size) * 0.5;
-    const lightClass = detail.light === "on" ? "light" : "light-off";
-    extra += `<path class="${lightClass}" d="${frontRect(lx0, lx0 + size, lz0, lz0 + size)}"/>`;
   }
 
   return `${etch ? `<path class="etch" d="${etch}"/>` : ""}${extra}`;
@@ -917,6 +937,12 @@ interface ResolvedLabel {
 export function renderIsoSvg(spec: IsoSpec, scopeId = "iso"): string {
   const boundsById = new Map<string, IsoBox>();
   const fitBoxes: IsoBox[] = [];
+  interface SolidFootprint {
+    readonly id?: string;
+    readonly bounds: IsoBox;
+    readonly childIds: ReadonlySet<string>;
+  }
+  const solidFootprints: SolidFootprint[] = [];
 
   for (let i = 0; i < spec.parts.length; i += 1) {
     const part = spec.parts[i];
@@ -925,6 +951,7 @@ export function renderIsoSvg(spec: IsoSpec, scopeId = "iso"): string {
     if (part.id) {
       boundsById.set(part.id, bounds);
     }
+    const childIds = new Set<string>();
     if (part.kind === "enclosure") {
       const ix = part.x + part.wall;
       const iy = part.y + part.wall;
@@ -945,9 +972,11 @@ export function renderIsoSvg(spec: IsoSpec, scopeId = "iso"): string {
         fitBoxes.push({ ...childBounds, h: child.h });
         if (child.id) {
           boundsById.set(child.id, childBounds);
+          childIds.add(child.id);
         }
       }
     }
+    solidFootprints.push({ id: part.id, bounds, childIds });
   }
 
   // Collect all labels (inline on parts/enclosure items + standalone labels) to compute layout margins.
@@ -1014,6 +1043,119 @@ export function renderIsoSvg(spec: IsoSpec, scopeId = "iso"): string {
     readonly points: readonly WorldPoint[];
     readonly state: IsoState;
   }
+  const sideLabelRays = resolvedLabels
+    .filter((label) => label.placement === "side")
+    .map((label) => {
+      const [lx, ly, lz] = label.anchor;
+      return {
+        sx: (lx - ly) * COS30,
+        sy: (lx + ly) * 0.5 - lz,
+      };
+    });
+
+  const pointInsideBox2D = (px: number, py: number, box: IsoBox): boolean =>
+    px >= box.x - 0.5 && px <= box.x + box.w + 0.5 && py >= box.y - 0.5 && py <= box.y + box.d + 0.5;
+
+  const orthoSegmentHitsBox = (
+    a: WorldPoint,
+    b: WorldPoint,
+    box: IsoBox,
+  ): boolean => {
+    const z = (a[2] + b[2]) * 0.5;
+    if (box.z > z + 1 || box.z + box.h <= z - 1) {
+      return false;
+    }
+    const ox0 = box.x - 1;
+    const ox1 = box.x + box.w + 1;
+    const oy0 = box.y - 1;
+    const oy1 = box.y + box.d + 1;
+    if (Math.abs(a[1] - b[1]) < 0.5) {
+      return a[1] >= oy0 && a[1] <= oy1
+        && Math.max(a[0], b[0]) >= ox0 && Math.min(a[0], b[0]) <= ox1;
+    }
+    if (Math.abs(a[0] - b[0]) < 0.5) {
+      return a[0] >= ox0 && a[0] <= ox1
+        && Math.max(a[1], b[1]) >= oy0 && Math.min(a[1], b[1]) <= oy1;
+    }
+    return false;
+  };
+
+  const segmentsCollinearOverlap = (
+    a0: WorldPoint,
+    a1: WorldPoint,
+    b0: WorldPoint,
+    b1: WorldPoint,
+  ): boolean => {
+    if (Math.abs(a0[2] - b0[2]) >= 1) {
+      return false;
+    }
+    const aHoriz = Math.abs(a0[1] - a1[1]) < 0.5;
+    const bHoriz = Math.abs(b0[1] - b1[1]) < 0.5;
+    if (aHoriz && bHoriz && Math.abs(a0[1] - b0[1]) < 1) {
+      const overlap = Math.min(Math.max(a0[0], a1[0]), Math.max(b0[0], b1[0]))
+        - Math.max(Math.min(a0[0], a1[0]), Math.min(b0[0], b1[0]));
+      return overlap > 1;
+    }
+    const aVert = Math.abs(a0[0] - a1[0]) < 0.5;
+    const bVert = Math.abs(b0[0] - b1[0]) < 0.5;
+    if (aVert && bVert && Math.abs(a0[0] - b0[0]) < 1) {
+      const overlap = Math.min(Math.max(a0[1], a1[1]), Math.max(b0[1], b1[1]))
+        - Math.max(Math.min(a0[1], a1[1]), Math.min(b0[1], b1[1]));
+      return overlap > 1;
+    }
+    return false;
+  };
+
+  const orthoSegmentsCross = (
+    a0: WorldPoint,
+    a1: WorldPoint,
+    b0: WorldPoint,
+    b1: WorldPoint,
+  ): boolean => {
+    const aHoriz = Math.abs(a0[1] - a1[1]) < 0.5;
+    const bVert = Math.abs(b0[0] - b1[0]) < 0.5;
+    if (aHoriz && bVert) {
+      const y = a0[1];
+      const x = b0[0];
+      return x > Math.min(a0[0], a1[0]) + 1 && x < Math.max(a0[0], a1[0]) - 1
+        && y > Math.min(b0[1], b1[1]) + 1 && y < Math.max(b0[1], b1[1]) - 1;
+    }
+    const aVert = Math.abs(a0[0] - a1[0]) < 0.5;
+    const bHoriz = Math.abs(b0[1] - b1[1]) < 0.5;
+    if (aVert && bHoriz) {
+      const x = a0[0];
+      const y = b0[1];
+      return x > Math.min(b0[0], b1[0]) + 1 && x < Math.max(b0[0], b1[0]) - 1
+        && y > Math.min(a0[1], a1[1]) + 1 && y < Math.max(a0[1], a1[1]) - 1;
+    }
+    return false;
+  };
+
+  const segmentCrossesSideRay = (
+    a: WorldPoint,
+    b: WorldPoint,
+    fromBox: IsoBox,
+    toBox: IsoBox,
+    ray: { readonly sx: number; readonly sy: number },
+  ): boolean => {
+    const asx = (a[0] - a[1]) * COS30;
+    const asy = (a[0] + a[1]) * 0.5 - a[2];
+    const bsx = (b[0] - b[1]) * COS30;
+    const bsy = (b[0] + b[1]) * 0.5 - b[2];
+    if (!(Math.min(asy, bsy) < ray.sy && Math.max(asy, bsy) > ray.sy)) {
+      return false;
+    }
+    const t = (ray.sy - asy) / (bsy - asy);
+    const ix = asx + t * (bsx - asx);
+    if (ix <= ray.sx + 0.5) {
+      return false;
+    }
+    // Cables paint beneath endpoint solids, so intersections inside endpoints are hidden.
+    const wx = a[0] + t * (b[0] - a[0]);
+    const wy = a[1] + t * (b[1] - a[1]);
+    return !pointInsideBox2D(wx, wy, fromBox) && !pointInsideBox2D(wx, wy, toBox);
+  };
+
   const resolvedCables: ResolvedCable[] = [];
   for (let i = 0; i < spec.cables.length; i += 1) {
     const cable = spec.cables[i];
@@ -1021,22 +1163,117 @@ export function renderIsoSvg(spec: IsoSpec, scopeId = "iso"): string {
     if (cable.points) {
       worldPts = [...cable.points];
     } else {
-      const fromBox = boundsById.get(cable.from ?? "");
-      const toBox = boundsById.get(cable.to ?? "");
+      const fromId = cable.from ?? "";
+      const toId = cable.to ?? "";
+      const fromBox = boundsById.get(fromId);
+      const toBox = boundsById.get(toId);
       if (!fromBox) {
-        throw new Error(`Cable references unknown "from" id "${cable.from ?? ""}".`);
+        throw new Error(`Cable references unknown "from" id "${fromId}".`);
       }
       if (!toBox) {
-        throw new Error(`Cable references unknown "to" id "${cable.to ?? ""}".`);
+        throw new Error(`Cable references unknown "to" id "${toId}".`);
       }
       const z = cable.z ?? Math.min(fromBox.z, toBox.z);
       const ax = fromBox.x + fromBox.w * 0.5;
       const ay = fromBox.y + fromBox.d * 0.5;
       const bx = toBox.x + toBox.w * 0.5;
       const by = toBox.y + toBox.d * 0.5;
-      worldPts = Math.abs(bx - ax) < 1 || Math.abs(by - ay) < 1
-        ? [[ax, ay, z], [bx, by, z]]
-        : [[ax, ay, z], [bx, ay, z], [bx, by, z]];
+
+      const obstacles: IsoBox[] = [];
+      for (let f = 0; f < solidFootprints.length; f += 1) {
+        const fp = solidFootprints[f];
+        if (
+          fp.id === fromId
+          || fp.id === toId
+          || fp.childIds.has(fromId)
+          || fp.childIds.has(toId)
+        ) {
+          continue;
+        }
+        obstacles.push(fp.bounds);
+      }
+
+      const scoreCandidate = (pts: readonly WorldPoint[], basePenalty: number): number => {
+        let score = basePenalty;
+        for (let s = 0; s < pts.length - 1; s += 1) {
+          const p0 = pts[s];
+          const p1 = pts[s + 1];
+          for (let o = 0; o < obstacles.length; o += 1) {
+            if (orthoSegmentHitsBox(p0, p1, obstacles[o])) {
+              score += 1_000;
+            }
+          }
+          for (let prev = 0; prev < resolvedCables.length; prev += 1) {
+            const prevPts = resolvedCables[prev].points;
+            for (let ps = 0; ps < prevPts.length - 1; ps += 1) {
+              if (segmentsCollinearOverlap(p0, p1, prevPts[ps], prevPts[ps + 1])) {
+                score += 200;
+              } else if (orthoSegmentsCross(p0, p1, prevPts[ps], prevPts[ps + 1])) {
+                score += 20;
+              }
+            }
+          }
+          for (let r = 0; r < sideLabelRays.length; r += 1) {
+            if (segmentCrossesSideRay(p0, p1, fromBox, toBox, sideLabelRays[r])) {
+              score += 50;
+            }
+          }
+        }
+        return score;
+      };
+
+      const candidates: Array<{ pts: WorldPoint[]; basePenalty: number }> = [];
+      if (Math.abs(bx - ax) < 1 || Math.abs(by - ay) < 1) {
+        candidates.push({ pts: [[ax, ay, z], [bx, by, z]], basePenalty: 0 });
+      } else {
+        candidates.push(
+          { pts: [[ax, ay, z], [bx, ay, z], [bx, by, z]], basePenalty: 0 },
+          { pts: [[ax, ay, z], [ax, by, z], [bx, by, z]], basePenalty: 1 },
+        );
+      }
+
+      let bestPts = candidates[0].pts;
+      let bestScore = scoreCandidate(bestPts, candidates[0].basePenalty);
+      for (let c = 1; c < candidates.length; c += 1) {
+        const sc = scoreCandidate(candidates[c].pts, candidates[c].basePenalty);
+        if (sc < bestScore) {
+          bestScore = sc;
+          bestPts = candidates[c].pts;
+        }
+      }
+
+      // If all direct/L-routes pierce an intermediate solid, try orthogonal detours around blocking boxes.
+      if (bestScore >= 1_000) {
+        const detourXs = new Set<number>([Math.round((ax + bx) * 0.5)]);
+        const detourYs = new Set<number>([Math.round((ay + by) * 0.5)]);
+        for (let o = 0; o < obstacles.length; o += 1) {
+          const obs = obstacles[o];
+          detourXs.add(obs.x - 10);
+          detourXs.add(obs.x + obs.w + 10);
+          detourYs.add(obs.y - 10);
+          detourYs.add(obs.y + obs.d + 10);
+        }
+        for (const mx of detourXs) {
+          const pts: WorldPoint[] = [[ax, ay, z], [mx, ay, z], [mx, by, z], [bx, by, z]];
+          const lengthPenalty = (Math.abs(mx - ax) + Math.abs(bx - mx)) * 0.01;
+          const sc = scoreCandidate(pts, 5 + lengthPenalty);
+          if (sc < bestScore) {
+            bestScore = sc;
+            bestPts = pts;
+          }
+        }
+        for (const my of detourYs) {
+          const pts: WorldPoint[] = [[ax, ay, z], [ax, my, z], [bx, my, z], [bx, by, z]];
+          const lengthPenalty = (Math.abs(my - ay) + Math.abs(by - my)) * 0.01;
+          const sc = scoreCandidate(pts, 5 + lengthPenalty);
+          if (sc < bestScore) {
+            bestScore = sc;
+            bestPts = pts;
+          }
+        }
+      }
+
+      worldPts = bestPts;
     }
     for (let p = 0; p < worldPts.length; p += 1) {
       const [wx, wy, wz] = worldPts[p];
@@ -1196,12 +1433,56 @@ export function renderIsoSvg(spec: IsoSpec, scopeId = "iso"): string {
   const sideMargin = hasSideLabels
     ? Math.min(MAX_SIDE_LABEL_COLUMN_PX, Math.max(SIDE_LABEL_COLUMN_PX, maxSideLabelWidth + 32))
     : 0;
-  const geometryWidth = Math.max(MIN_ISO_WIDTH, spec.width - sideMargin);
+  let geometryWidth: number;
+  if (spec.width === "auto") {
+    let sxMin = Infinity;
+    let sxMax = -Infinity;
+    let syMin = Infinity;
+    let syMax = -Infinity;
+    for (let i = 0; i < fitBoxes.length; i += 1) {
+      const b = fitBoxes[i];
+      const x0 = b.x;
+      const y0 = b.y;
+      const z0 = b.z;
+      const x1 = x0 + b.w;
+      const y1 = y0 + b.d;
+      const z1 = z0 + b.h;
+      const minX = (x0 - y1) * COS30;
+      const maxX = (x1 - y0) * COS30;
+      const minY = (x0 + y0) * 0.5 - z1;
+      const maxY = (x1 + y1) * 0.5 - z0;
+      if (minX < sxMin) {
+        sxMin = minX;
+      }
+      if (maxX > sxMax) {
+        sxMax = maxX;
+      }
+      if (minY < syMin) {
+        syMin = minY;
+      }
+      if (maxY > syMax) {
+        syMax = maxY;
+      }
+    }
+    const spanX = Math.max(1, sxMax - sxMin);
+    const spanY = Math.max(1, syMax - syMin);
+    const heightBudget = Math.max(80, AUTO_ISO_MAX_GEOMETRY_HEIGHT - spec.pad * 2);
+    const scale = Math.min(AUTO_ISO_TARGET_SCALE, heightBudget / spanY);
+    const desiredTotalWidth = Math.ceil(spanX * scale + spec.pad * 2) + sideMargin;
+    const clampedTotalWidth = Math.min(
+      AUTO_ISO_MAX_WIDTH,
+      Math.max(AUTO_ISO_MIN_WIDTH, desiredTotalWidth),
+    );
+    geometryWidth = Math.max(MIN_ISO_WIDTH, clampedTotalWidth - sideMargin);
+  } else {
+    geometryWidth = Math.max(MIN_ISO_WIDTH, spec.width - sideMargin);
+  }
 
   const frame = fit(fitBoxes, { width: geometryWidth, pad: spec.pad });
   const totalWidth = frame.width + sideMargin;
 
-  // Pre-project top labels into wrapped, non-overlapping horizontal tiers so topMargin expands as needed.
+  // Pre-project top labels into wrapped, crossing-free horizontal tiers so upper vertical leaders
+  // never slice through lower-tier text and topMargin expands cleanly as needed.
   const maxTopTextWidthPx = Math.max(60, totalWidth - 20);
   const baseProjection = createIso({ scale: frame.scale, origin: frame.origin });
   interface PlannedTopLabel {
@@ -1212,16 +1493,19 @@ export function renderIsoSvg(spec: IsoSpec, scopeId = "iso"): string {
     readonly estWidth: number;
     readonly resolvedSide: "start" | "end";
     readonly tx: number;
-    readonly tier: number;
+    readonly left: number;
+    readonly right: number;
+    tier: number;
   }
-  const topCandidates: Array<{
-    x: number;
-    baseY: number;
-    label: ResolvedLabel;
-    nameLines: string[];
-    valueLines: string[];
-    estWidth: number;
-  }> = [];
+  interface TopCandidate {
+    readonly x: number;
+    readonly baseY: number;
+    readonly label: ResolvedLabel;
+    readonly nameLines: string[];
+    readonly valueLines: string[];
+    readonly estWidth: number;
+  }
+  const topCandidates: TopCandidate[] = [];
   for (let i = 0; i < resolvedLabels.length; i += 1) {
     const label = resolvedLabels[i];
     if (label.placement !== "top") {
@@ -1254,106 +1538,291 @@ export function renderIsoSvg(spec: IsoSpec, scopeId = "iso"): string {
   }
   topCandidates.sort((a, b) => a.x - b.x || a.baseY - b.baseY);
 
-  // Each tier tracks occupied horizontal intervals [left, right] and row height for wrapped lines.
-  const tierIntervals: Array<Array<readonly [number, number]>> = [];
-  const tierHeights: number[] = [];
-  const fitsInTier = (tierIdx: number, left: number, right: number): boolean => {
-    if (left < 4 || right > totalWidth - 4) {
-      return false;
-    }
-    const intervals = tierIntervals[tierIdx];
-    for (let j = 0; j < intervals.length; j += 1) {
-      const [il, ir] = intervals[j];
-      if (left < ir + 8 && right + 8 > il) {
-        return false;
-      }
-    }
-    return true;
+  const buildPlacement = (
+    cand: TopCandidate,
+    side: "start" | "end",
+  ): { side: "start" | "end"; tx: number; left: number; right: number; inBounds: boolean } => {
+    const tx = side === "end" ? cand.x - 8 : cand.x + 8;
+    const left = side === "end" ? tx - cand.estWidth : tx;
+    const right = side === "end" ? tx : tx + cand.estWidth;
+    return { side, tx, left, right, inBounds: left >= 4 && right <= totalWidth - 4 };
   };
 
-  const plannedTopLabels: PlannedTopLabel[] = [];
-  for (let i = 0; i < topCandidates.length; i += 1) {
-    const cand = topCandidates[i];
-    const next = topCandidates[i + 1];
-    const trySides: Array<"start" | "end"> = cand.label.side !== "auto"
-      ? [cand.label.side]
-      : (cand.x + 8 + cand.estWidth > totalWidth - 4
-        || (next !== undefined && cand.x + 8 + cand.estWidth > next.x - 4))
-        ? ["end", "start"]
-        : ["start", "end"];
+  const allowedSides = (cand: TopCandidate): Array<"start" | "end"> =>
+    cand.label.side !== "auto" ? [cand.label.side] : ["start", "end"];
 
-    let chosenTier = -1;
-    let chosenSide: "start" | "end" = trySides[0];
-    let chosenTx = chosenSide === "end" ? cand.x - 8 : cand.x + 8;
-    let chosenLeft = chosenSide === "end" ? chosenTx - cand.estWidth : chosenTx;
-    let chosenRight = chosenSide === "end" ? chosenTx : chosenTx + cand.estWidth;
+  const stemCrossesSpan = (stemX: number, left: number, right: number): boolean =>
+    stemX > left - 4 && stemX < right + 4;
 
-    outer: for (let t = 0; t < tierIntervals.length; t += 1) {
-      for (let s = 0; s < trySides.length; s += 1) {
-        const side = trySides[s];
-        const tx = side === "end" ? cand.x - 8 : cand.x + 8;
-        const left = side === "end" ? tx - cand.estWidth : tx;
-        const right = side === "end" ? tx : tx + cand.estWidth;
-        if (fitsInTier(t, left, right)) {
-          chosenTier = t;
-          chosenSide = side;
-          chosenTx = tx;
-          chosenLeft = left;
-          chosenRight = right;
-          break outer;
+  // Bottom-up tier peeling: any label placed on the current lowest tier whose text contains no
+  // remaining label's anchor x can never be crossed by any upper-tier vertical leader.
+  const remaining = new Set<number>(topCandidates.map((_, idx) => idx));
+  const tiersBottomUp: PlannedTopLabel[][] = [];
+
+  while (remaining.size > 0) {
+    // Count how many remaining labels have a side blocked by each label's x so we peel blockers first.
+    const blockerScore = new Map<number, number>();
+    for (const idx of remaining) {
+      blockerScore.set(idx, 0);
+    }
+    for (const idx of remaining) {
+      const cand = topCandidates[idx];
+      for (const side of allowedSides(cand)) {
+        const p = buildPlacement(cand, side);
+        if (!p.inBounds) {
+          continue;
+        }
+        for (const otherIdx of remaining) {
+          if (otherIdx !== idx && stemCrossesSpan(topCandidates[otherIdx].x, p.left, p.right)) {
+            blockerScore.set(otherIdx, (blockerScore.get(otherIdx) ?? 0) + 1);
+          }
         }
       }
     }
 
-    if (chosenTier === -1) {
-      chosenTier = tierIntervals.length;
-      tierIntervals.push([]);
-      tierHeights.push(TOP_LABEL_ROW_PX);
-      for (let s = 0; s < trySides.length; s += 1) {
-        const side = trySides[s];
-        const tx = side === "end" ? cand.x - 8 : cand.x + 8;
-        const left = side === "end" ? tx - cand.estWidth : tx;
-        const right = side === "end" ? tx : tx + cand.estWidth;
-        if (left >= 4 && right <= totalWidth - 4) {
-          chosenSide = side;
-          chosenTx = tx;
-          chosenLeft = left;
-          chosenRight = right;
+    interface EligibleOption {
+      readonly candIdx: number;
+      readonly side: "start" | "end";
+      readonly tx: number;
+      readonly left: number;
+      readonly right: number;
+      readonly weight: number;
+    }
+    const eligible: EligibleOption[] = [];
+    for (const idx of remaining) {
+      const cand = topCandidates[idx];
+      const sides = allowedSides(cand);
+      for (let s = 0; s < sides.length; s += 1) {
+        const p = buildPlacement(cand, sides[s]);
+        if (!p.inBounds) {
+          continue;
+        }
+        let blocked = false;
+        for (const otherIdx of remaining) {
+          if (otherIdx !== idx && stemCrossesSpan(topCandidates[otherIdx].x, p.left, p.right)) {
+            blocked = true;
+            break;
+          }
+        }
+        if (!blocked) {
+          // Prefer peeling blockers first; break ties slightly toward "start" for readability.
+          const sideBonus = sides[s] === "start" ? 0.5 : 0;
+          eligible.push({
+            candIdx: idx,
+            side: p.side,
+            tx: p.tx,
+            left: p.left,
+            right: p.right,
+            weight: 10 + (blockerScore.get(idx) ?? 0) * 5 + sideBonus,
+          });
+        }
+      }
+    }
+
+    const roundItems: PlannedTopLabel[] = [];
+    if (eligible.length > 0) {
+      // Weighted interval scheduling over eligible options, keeping at most one side per candidate.
+      eligible.sort((a, b) => a.right - b.right || a.left - b.left || a.candIdx - b.candIdx);
+      const dpWeight: number[] = new Array(eligible.length).fill(0);
+      const dpMask: bigint[] = new Array(eligible.length).fill(0n);
+      const dpChoices: number[][] = new Array(eligible.length);
+
+      for (let k = 0; k < eligible.length; k += 1) {
+        const opt = eligible[k];
+        const bit = 1n << BigInt(opt.candIdx);
+        let takeWeight = opt.weight;
+        let takeMask = bit;
+        let takeList = [k];
+
+        for (let p = k - 1; p >= 0; p -= 1) {
+          if (eligible[p].right + 8 <= opt.left && (dpMask[p] & bit) === 0n) {
+            const combined = dpWeight[p] + opt.weight;
+            if (combined > takeWeight) {
+              takeWeight = combined;
+              takeMask = dpMask[p] | bit;
+              takeList = [...dpChoices[p], k];
+            }
+          }
+        }
+
+        if (k > 0 && dpWeight[k - 1] > takeWeight) {
+          dpWeight[k] = dpWeight[k - 1];
+          dpMask[k] = dpMask[k - 1];
+          dpChoices[k] = dpChoices[k - 1];
+        } else {
+          dpWeight[k] = takeWeight;
+          dpMask[k] = takeMask;
+          dpChoices[k] = takeList;
+        }
+      }
+
+      const chosen = dpChoices[eligible.length - 1];
+      for (let c = 0; c < chosen.length; c += 1) {
+        const opt = eligible[chosen[c]];
+        const cand = topCandidates[opt.candIdx];
+        roundItems.push({
+          x: cand.x,
+          baseY: cand.baseY,
+          nameLines: cand.nameLines,
+          valueLines: cand.valueLines,
+          estWidth: cand.estWidth,
+          resolvedSide: opt.side,
+          tx: opt.tx,
+          left: opt.left,
+          right: opt.right,
+          tier: 0,
+        });
+        remaining.delete(opt.candIdx);
+      }
+    } else {
+      // Fallback when extreme edge clamps or forced sides leave no unblocked option: peel the least-blocked label.
+      let bestIdx = -1;
+      let bestCrossings = Infinity;
+      let bestSide: "start" | "end" = "start";
+      let bestTx = 4;
+      let bestLeft = 4;
+      let bestRight = 4;
+
+      for (const idx of remaining) {
+        const cand = topCandidates[idx];
+        for (const side of allowedSides(cand)) {
+          const p = buildPlacement(cand, side);
+          let resolvedSide = p.side;
+          let tx = p.tx;
+          let left = p.left;
+          let right = p.right;
+          if (left < 4) {
+            resolvedSide = "start";
+            tx = 4;
+            left = 4;
+            right = Math.min(totalWidth - 4, 4 + cand.estWidth);
+          } else if (right > totalWidth - 4) {
+            resolvedSide = "end";
+            tx = totalWidth - 4;
+            right = totalWidth - 4;
+            left = Math.max(4, right - cand.estWidth);
+          }
+          let crossings = 0;
+          for (const otherIdx of remaining) {
+            if (otherIdx !== idx && stemCrossesSpan(topCandidates[otherIdx].x, left, right)) {
+              crossings += 1;
+            }
+          }
+          if (crossings < bestCrossings) {
+            bestCrossings = crossings;
+            bestIdx = idx;
+            bestSide = resolvedSide;
+            bestTx = tx;
+            bestLeft = left;
+            bestRight = right;
+          }
+        }
+      }
+
+      const cand = topCandidates[bestIdx];
+      roundItems.push({
+        x: cand.x,
+        baseY: cand.baseY,
+        nameLines: cand.nameLines,
+        valueLines: cand.valueLines,
+        estWidth: cand.estWidth,
+        resolvedSide: bestSide,
+        tx: bestTx,
+        left: bestLeft,
+        right: bestRight,
+        tier: 0,
+      });
+      remaining.delete(bestIdx);
+    }
+
+    tiersBottomUp.push(roundItems);
+  }
+
+  // Reverse so tier 0 is the topmost row and higher tiers sit closer to the geometry.
+  const tiersTopDown: PlannedTopLabel[][] = tiersBottomUp.reverse();
+  for (let t = 0; t < tiersTopDown.length; t += 1) {
+    for (let j = 0; j < tiersTopDown[t].length; j += 1) {
+      tiersTopDown[t][j].tier = t;
+    }
+  }
+
+  // Promote independent labels up to the highest tier where all non-overlap and non-crossing invariants hold.
+  for (let t = 1; t < tiersTopDown.length; t += 1) {
+    const items = [...tiersTopDown[t]];
+    for (let j = 0; j < items.length; j += 1) {
+      const item = items[j];
+      for (let target = 0; target < t; target += 1) {
+        let canPromote = true;
+        // 1. Same-tier text non-overlap and stem clearance.
+        for (const other of tiersTopDown[target]) {
+          if (
+            !(item.right + 8 <= other.left || other.right + 8 <= item.left)
+            || stemCrossesSpan(item.x, other.left, other.right)
+            || stemCrossesSpan(other.x, item.left, item.right)
+          ) {
+            canPromote = false;
+            break;
+          }
+        }
+        // 2. Promoted item's vertical leader must not cross any lower-tier label text.
+        if (canPromote) {
+          for (let b = target + 1; b < tiersTopDown.length; b += 1) {
+            for (const below of tiersTopDown[b]) {
+              if (below !== item && stemCrossesSpan(item.x, below.left, below.right)) {
+                canPromote = false;
+                break;
+              }
+            }
+            if (!canPromote) {
+              break;
+            }
+          }
+        }
+        // 3. Upper-tier vertical leaders must not cross the promoted item's text.
+        if (canPromote) {
+          for (let a = 0; a < target; a += 1) {
+            for (const above of tiersTopDown[a]) {
+              if (stemCrossesSpan(above.x, item.left, item.right)) {
+                canPromote = false;
+                break;
+              }
+            }
+            if (!canPromote) {
+              break;
+            }
+          }
+        }
+        if (canPromote) {
+          const idxInCurrent = tiersTopDown[t].indexOf(item);
+          if (idxInCurrent !== -1) {
+            tiersTopDown[t].splice(idxInCurrent, 1);
+          }
+          item.tier = target;
+          tiersTopDown[target].push(item);
           break;
         }
       }
-      // Keep wrapped text inside [4, totalWidth - 4] when an anchor sits near an edge.
-      if (chosenLeft < 4) {
-        chosenSide = "start";
-        chosenTx = 4;
-        chosenLeft = 4;
-        chosenRight = Math.min(totalWidth - 4, 4 + cand.estWidth);
-      } else if (chosenRight > totalWidth - 4) {
-        chosenSide = "end";
-        chosenTx = totalWidth - 4;
-        chosenRight = totalWidth - 4;
-        chosenLeft = Math.max(4, chosenRight - cand.estWidth);
-      }
     }
-
-    const lineCount = cand.nameLines.length + cand.valueLines.length;
-    const neededHeight = Math.max(TOP_LABEL_ROW_PX, lineCount * 15 + 8);
-    if (neededHeight > tierHeights[chosenTier]) {
-      tierHeights[chosenTier] = neededHeight;
-    }
-
-    tierIntervals[chosenTier].push([chosenLeft, chosenRight]);
-    plannedTopLabels.push({
-      x: cand.x,
-      baseY: cand.baseY,
-      nameLines: cand.nameLines,
-      valueLines: cand.valueLines,
-      estWidth: cand.estWidth,
-      resolvedSide: chosenSide,
-      tx: chosenTx,
-      tier: chosenTier,
-    });
   }
+
+  const nonEmptyTiers = tiersTopDown.filter((tier) => tier.length > 0);
+  const tierHeights: number[] = [];
+  const plannedTopLabels: PlannedTopLabel[] = [];
+  for (let t = 0; t < nonEmptyTiers.length; t += 1) {
+    let tierHeight = TOP_LABEL_ROW_PX;
+    for (let j = 0; j < nonEmptyTiers[t].length; j += 1) {
+      const item = nonEmptyTiers[t][j];
+      item.tier = t;
+      const lineCount = item.nameLines.length + item.valueLines.length;
+      const neededHeight = Math.max(TOP_LABEL_ROW_PX, lineCount * 15 + 8);
+      if (neededHeight > tierHeight) {
+        tierHeight = neededHeight;
+      }
+      plannedTopLabels.push(item);
+    }
+    tierHeights.push(tierHeight);
+  }
+  plannedTopLabels.sort((a, b) => a.x - b.x || a.baseY - b.baseY);
 
   const tierTopOffsets: number[] = [];
   let topTiersTotalHeight = 0;
@@ -1582,9 +2051,11 @@ export function renderIsoSvg(spec: IsoSpec, scopeId = "iso"): string {
   for (let i = 0; i < plannedTopLabels.length; i += 1) {
     const item = plannedTopLabels[i];
     const y = Math.round((item.baseY + topMargin) * 100) / 100;
-    // Higher tiers sit below earlier tiers so a displaced label's leader stops under upper text.
     const tierTopY = tierTopOffsets[item.tier];
-    const leaderEndY = tierTopY + tierHeights[item.tier] - 4;
+    // Run the vertical leader up beside the label's first line unless an edge clamp forced text over item.x.
+    const leaderEndY = stemCrossesSpan(item.x, item.left, item.right)
+      ? tierTopY + tierHeights[item.tier] - 4
+      : tierTopY + 6;
     const topMaxWidth = item.resolvedSide === "end"
       ? Math.max(24, item.tx - 4)
       : Math.max(24, totalWidth - 4 - item.tx);

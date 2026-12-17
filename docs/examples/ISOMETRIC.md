@@ -8,7 +8,7 @@ Highlight active request paths with `state: on`, warming caches with `state: par
 
 ```iso
 title: Active request path and replica storage
-width: 560
+width: auto
 parts:
   - id: gateway
     x: 0
@@ -81,7 +81,7 @@ Use `type: enclosure` with `wall`, `floor`, and local-coordinate `children` (`ri
 
 ```iso
 title: Hot-swap NVMe chassis and telemetry controller
-width: 560
+width: auto
 parts:
   - id: chassis
     type: enclosure
@@ -101,6 +101,7 @@ parts:
         d: 48
         h: 48
         r: 2
+        groove: true
         state: on
         detail:
           light: true
@@ -115,6 +116,7 @@ parts:
         d: 48
         h: 41
         r: 2
+        groove: true
         state: partial
         detail:
           light: true
@@ -129,6 +131,7 @@ parts:
         d: 48
         h: 28
         r: 2
+        groove: true
         state: off
         label:
           name: NVMe-2
@@ -166,7 +169,7 @@ Top-level `layers:` stacks slabs from bottom (`z = 0`) to top with uniform gaps 
 
 ```iso
 title: Layered control and data plane
-width: 520
+width: auto
 w: 132
 d: 92
 h: 11
@@ -195,7 +198,7 @@ Combine all four semantic states (`on`, `partial`, `normal`, `off`) to communica
 
 ```iso
 title: Regional traffic shift during maintenance
-width: 560
+width: auto
 parts:
   - id: us-east
     x: 0
@@ -269,7 +272,7 @@ Use `type: extrude` with clockwise ground-plane `points: [[x, y], ...]` for L-sh
 
 ```iso
 title: L-shaped operations hall and redundant power feed
-width: 560
+width: auto
 parts:
   - id: hall
     type: extrude
@@ -325,6 +328,7 @@ cables:
 
 | Key | Purpose |
 | --- | --- |
+| `width:` | `auto` (default) or pixel width `120`–`1600` |
 | `box` / `slab` | Solid prism (`x, y, z, w, d, h, r, detail`) |
 | `cylinder` / `disk` | Circular solid (`radius, h, stack, gap, ring`) |
 | `enclosure` / `tray` | Hollow shell (`wall, floor, children`) |
@@ -340,6 +344,7 @@ cables:
 ````markdown
 ```iso
 title: Request path
+width: auto
 parts:
   - id: api
     x: 0

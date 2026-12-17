@@ -60,7 +60,7 @@ export const SILMARIL_SNIPPETS: readonly SilmarilSnippetDefinition[] = [
     commandId: 'insert-silmaril-iso',
     name: 'Insert isometric diagram block',
     template:
-      '```iso\ntitle: Request path\nparts:\n  - id: gateway\n    x: 0\n    y: 0\n    w: 54\n    d: 38\n    h: 16\n    r: 3\n    state: on\n    label:\n      name: Gateway\n      value: TLS + auth\n  - id: worker\n    x: 86\n    y: 0\n    w: 54\n    d: 38\n    h: 16\n    r: 3\n    label:\n      name: Worker\n      value: 12 replicas\n  - id: db\n    type: cylinder\n    x: 184\n    y: 19\n    radius: 18\n    h: 9\n    stack: 3\n    ring: true\n    label:\n      name: Storage\n      value: 3 volumes\ncables:\n  - from: gateway\n    to: worker\n    state: on\n  - from: worker\n    to: db\n```\n',
+      '```iso\ntitle: Request path\nwidth: auto\nparts:\n  - id: gateway\n    x: 0\n    y: 0\n    w: 54\n    d: 38\n    h: 16\n    r: 3\n    state: on\n    label:\n      name: Gateway\n      value: TLS + auth\n  - id: worker\n    x: 86\n    y: 0\n    w: 54\n    d: 38\n    h: 16\n    r: 3\n    label:\n      name: Worker\n      value: 12 replicas\n  - id: db\n    type: cylinder\n    x: 184\n    y: 19\n    radius: 18\n    h: 9\n    stack: 3\n    ring: true\n    label:\n      name: Storage\n      value: 3 volumes\ncables:\n  - from: gateway\n    to: worker\n    state: on\n  - from: worker\n    to: db\n```\n',
   },
 ];
 
