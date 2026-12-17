@@ -37,6 +37,8 @@ interface RenderResult {
   readonly requestId: number;
   readonly html: string;
   readonly view: MarkdownView;
+  readonly filePath: string;
+  readonly markdown: string;
 }
 
 export interface PreviewSlideState {
@@ -99,9 +101,17 @@ export class SilmarilDeckView extends ItemView {
   private iframe: HTMLIFrameElement | null = null;
   private hasFocusedInitialDeck = false;
   private hasNavigatedDeck = false;
+  private isAutoSaving = false;
   private actionsRegistered = false;
   private nextRequestId = 0;
   private lastRenderedSourceView: MarkdownView | null = null;
+  private lastRenderedSourcePath: string | null = null;
+  private lastRenderedMarkdown: string | null = null;
+  private activeRenderTarget: {
+    readonly view: MarkdownView;
+    readonly filePath: string;
+    readonly markdown: string;
+  } | null = null;
   private latestRenderRequest: RenderRequest | null = null;
   private pendingIframe: HTMLIFrameElement | null = null;
   private pendingPreviousIframe: HTMLIFrameElement | null = null;
@@ -167,11 +177,14 @@ export class SilmarilDeckView extends ItemView {
         if (!this.getSettings().autoSaveBeforePreview) {
           return;
         }
+        this.isAutoSaving = true;
         try {
           await request.view.save();
         } catch (error: unknown) {
           this.invalidateFailedRequest(request);
           throw error;
+        } finally {
+          this.isAutoSaving = false;
         }
       },
       render: async (request) => {
@@ -187,7 +200,8 @@ export class SilmarilDeckView extends ItemView {
           const assetDirs = parseAssetDirList(currentSettings.assetDirs).map((dir) =>
             typeof adapter.getBasePath === 'function' ? resolve(adapter.getBasePath(), dir) : dir,
           );
-          const rendered = await renderDeck(request.view.editor.getValue(), sourcePath, resolveWikiImage, {
+          const markdown = request.view.editor.getValue();
+          const rendered = await renderDeck(markdown, sourcePath, resolveWikiImage, {
             theme: currentSettings.defaultTheme === 'deck' ? undefined : currentSettings.defaultTheme,
             assetDirs,
           });
@@ -195,6 +209,8 @@ export class SilmarilDeckView extends ItemView {
             requestId: request.requestId,
             html: rendered.html,
             view: request.view,
+            filePath: file.path,
+            markdown,
           });
         } catch (error: unknown) {
           this.invalidateFailedRequest(request);
@@ -202,7 +218,21 @@ export class SilmarilDeckView extends ItemView {
         }
       },
       applyResult: (result) => {
-        void this.showDeck(result.html)
+        const sameSource =
+          result.view === this.lastRenderedSourceView &&
+          result.filePath === this.lastRenderedSourcePath;
+        const targetSlide = sameSource
+          ? this.activeSlide
+          : slideStateForCursorLine(
+              result.markdown,
+              result.view.editor.getCursor().line,
+            );
+        this.activeRenderTarget = {
+          view: result.view,
+          filePath: result.filePath,
+          markdown: result.markdown,
+        };
+        void this.showDeck(result.html, targetSlide)
           .then((didNavigate) => {
             if (!didNavigate) {
               this.invalidateFailedRequest(result);
@@ -213,6 +243,9 @@ export class SilmarilDeckView extends ItemView {
             }
             this.clearErrorBanner();
             this.lastRenderedSourceView = result.view;
+            this.lastRenderedSourcePath = result.filePath;
+            this.lastRenderedMarkdown = result.markdown;
+            this.activeRenderTarget = null;
             this.latestRenderRequest = null;
           })
           .catch((error: unknown) => {
@@ -308,14 +341,61 @@ export class SilmarilDeckView extends ItemView {
     });
     this.registerEvent(
       this.app.workspace.on('editor-change', (_editor, info) => {
-        if (info === this.getSourceView()) {
+        const currentView = this.getSourceView();
+        if (info === currentView) {
           this.enqueueActiveView(true);
+        } else if (info instanceof MarkdownView) {
+          this.enqueueView(info, true);
         }
       }),
     );
     this.registerEvent(
       this.app.workspace.on('active-leaf-change', () => this.enqueueActiveView()),
     );
+    this.registerEvent(
+      this.app.workspace.on('file-open', () => this.enqueueActiveView()),
+    );
+    if (typeof this.app.vault.on === 'function') {
+      this.registerEvent(
+        this.app.vault.on('modify', (file) => {
+          if (this.isAutoSaving) {
+            return;
+          }
+          const view = this.getSourceView();
+          if (view === null || view.file?.path !== file.path) {
+            return;
+          }
+          const markdown = view.editor.getValue();
+          const matchesLastRendered =
+            this.lastRenderedSourceView === view &&
+            this.lastRenderedSourcePath === file.path &&
+            this.lastRenderedMarkdown === markdown;
+          const matchesActiveRender =
+            this.activeRenderTarget !== null &&
+            this.activeRenderTarget.view === view &&
+            this.activeRenderTarget.filePath === file.path &&
+            this.activeRenderTarget.markdown === markdown;
+          if (matchesLastRendered || matchesActiveRender) {
+            return;
+          }
+          this.enqueueActiveView(true);
+        }),
+      );
+      this.registerEvent(
+        this.app.vault.on('rename', (file, oldPath) => {
+          const view = this.getSourceView();
+          if (view === null) {
+            return;
+          }
+          if (
+            view.file?.path === file.path ||
+            this.lastRenderedSourcePath === oldPath
+          ) {
+            this.enqueueActiveView(true);
+          }
+        }),
+      );
+    }
 
     this.enqueueActiveView(true);
   }
@@ -328,6 +408,11 @@ export class SilmarilDeckView extends ItemView {
     this.activeSlide = null;
     this.iframe = null;
     this.hasNavigatedDeck = false;
+    this.isAutoSaving = false;
+    this.lastRenderedSourceView = null;
+    this.lastRenderedSourcePath = null;
+    this.lastRenderedMarkdown = null;
+    this.activeRenderTarget = null;
     await this.previewTransport.dispose();
     this.contentEl.replaceChildren();
   }
@@ -338,7 +423,16 @@ export class SilmarilDeckView extends ItemView {
       return;
     }
 
-    if (!force && view === this.lastRenderedSourceView) {
+    this.enqueueView(view, force);
+  }
+
+  private enqueueView(view: MarkdownView, force = false): void {
+    const currentPath = view.file?.path ?? null;
+    if (
+      !force &&
+      view === this.lastRenderedSourceView &&
+      currentPath === this.lastRenderedSourcePath
+    ) {
       return;
     }
 
@@ -380,6 +474,17 @@ export class SilmarilDeckView extends ItemView {
       return;
     }
 
+    if (
+      this.lastRenderedSourceView !== null &&
+      (view !== this.lastRenderedSourceView ||
+        (view.file?.path ?? null) !== this.lastRenderedSourcePath)
+    ) {
+      if (this.latestRenderRequest === null) {
+        this.enqueueView(view);
+      }
+      return;
+    }
+
     const target = slideStateForCursorLine(
       view.editor.getValue(),
       view.editor.getCursor().line,
@@ -398,15 +503,18 @@ export class SilmarilDeckView extends ItemView {
     );
   }
 
-  private async showDeck(html: string): Promise<boolean> {
+  private async showDeck(
+    html: string,
+    targetSlide: PreviewSlideState | null,
+  ): Promise<boolean> {
     this.cancelPendingNavigation();
-    const currentIframe = this.iframe;
-    if (currentIframe === null) {
+    if (this.iframe === null) {
       return false;
     }
 
     const sourceUrl = await this.previewTransport.publish(html);
-    if (this.iframe !== currentIframe) {
+    const currentIframe = this.iframe;
+    if (currentIframe === null) {
       return false;
     }
     this.cancelPendingNavigation();
@@ -435,7 +543,7 @@ export class SilmarilDeckView extends ItemView {
     this.pendingIframe = pendingIframe;
     this.pendingPreviousIframe = currentIframe;
     this.pendingRestoreRequested = false;
-    this.pendingSlideTarget = this.activeSlide;
+    this.pendingSlideTarget = targetSlide;
 
     return new Promise<boolean>((resolve) => {
       this.resolvePendingNavigation = resolve;
@@ -638,8 +746,11 @@ export class SilmarilDeckView extends ItemView {
     }
 
     this.latestRenderRequest = null;
+    this.activeRenderTarget = null;
     if (this.lastRenderedSourceView === request.view) {
       this.lastRenderedSourceView = null;
+      this.lastRenderedSourcePath = null;
+      this.lastRenderedMarkdown = null;
     }
   }
 

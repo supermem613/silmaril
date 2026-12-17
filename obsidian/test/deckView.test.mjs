@@ -16,6 +16,14 @@ export class Plugin {
   constructor(app) {
     this.app = app;
   }
+  registerEvent(eventRef) {
+    return eventRef;
+  }
+  registerView(type, viewCreator) {
+    this.app.workspace.registerView?.(type, viewCreator);
+  }
+  addCommand() {}
+  addRibbonIcon() {}
 }
 export class ItemView {
   constructor(leaf) {
@@ -67,12 +75,12 @@ await build({
   outfile: fileURLToPath(harnessUrl),
   stdin: {
     contents: `
-      import { FileSystemAdapter } from 'obsidian';
+      import { FileSystemAdapter, MarkdownView } from 'obsidian';
       import mermaid from 'mermaid';
       import { SilmarilDeckView, slideStateForCursorLine } from './src/deckView.ts';
       import SilmarilPlugin from './src/main.ts';
       import { renderPresentationFromMarkdownAsync } from '../src/pipeline/renderFile.ts';
-      export { FileSystemAdapter, mermaid, SilmarilDeckView, slideStateForCursorLine, SilmarilPlugin, renderPresentationFromMarkdownAsync };
+      export { FileSystemAdapter, MarkdownView, mermaid, SilmarilDeckView, slideStateForCursorLine, SilmarilPlugin, renderPresentationFromMarkdownAsync };
     `,
     loader: 'ts',
     resolveDir: fileURLToPath(new URL('..', import.meta.url)),
@@ -97,7 +105,7 @@ await build({
   ],
 });
 
-const { FileSystemAdapter, mermaid, SilmarilDeckView, slideStateForCursorLine, SilmarilPlugin, renderPresentationFromMarkdownAsync } =
+const { FileSystemAdapter, MarkdownView, mermaid, SilmarilDeckView, slideStateForCursorLine, SilmarilPlugin, renderPresentationFromMarkdownAsync } =
   await import(
     `${pathToFileURL(fileURLToPath(harnessUrl)).href}?test=${Date.now()}`
   );
@@ -719,4 +727,398 @@ test('navigates the loaded preview to the slide under the editor cursor', async 
 
   await view.onClose();
   assert.deepEqual(globalThis.__silmarilNotices, []);
+});
+
+function createSyncHarness() {
+  const scheduled = new Map();
+  const navigations = [];
+  const windowHandlers = new Map();
+  const documentHandlers = new Map();
+  const iframeElements = [];
+  const contentEl = createContentElement();
+  let nextTimerId = 1;
+
+  globalThis.__silmarilNotices = [];
+  globalThis.window = {
+    addEventListener(eventName, handler) {
+      const handlers = windowHandlers.get(eventName) ?? [];
+      handlers.push(handler);
+      windowHandlers.set(eventName, handlers);
+    },
+    dispatchMessage(source, data) {
+      for (const handler of windowHandlers.get('message') ?? []) {
+        handler({ source, data });
+      }
+    },
+    setTimeout(callback) {
+      const id = nextTimerId;
+      nextTimerId += 1;
+      scheduled.set(id, callback);
+      return id;
+    },
+    clearTimeout(id) {
+      scheduled.delete(id);
+    },
+  };
+  globalThis.document = {
+    addEventListener(eventName, handler) {
+      const handlers = documentHandlers.get(eventName) ?? [];
+      handlers.push(handler);
+      documentHandlers.set(eventName, handlers);
+    },
+    dispatchSelectionChange() {
+      for (const handler of documentHandlers.get('selectionchange') ?? []) {
+        handler({});
+      }
+    },
+    createElement(tagName) {
+      assert.equal(tagName, 'iframe');
+      const postedMessages = [];
+      let source = '';
+      const iframe = {
+        addEventListener() {},
+        contentWindow: {
+          postMessage(message, targetOrigin) {
+            postedMessages.push({ message, targetOrigin });
+          },
+          postedMessages,
+        },
+        focus() {},
+        remove() {
+          const index = contentEl.children.indexOf(iframe);
+          if (index !== -1) {
+            contentEl.children.splice(index, 1);
+          }
+        },
+        setAttribute() {},
+        set className(_value) {},
+        set title(_value) {},
+        get src() {
+          return source;
+        },
+        set src(value) {
+          source = value;
+          navigations.push(value);
+        },
+      };
+      iframeElements.push(iframe);
+      return iframe;
+    },
+  };
+
+  const runScheduledRender = async () => {
+    const callbacks = [...scheduled.values()];
+    scheduled.clear();
+    for (const callback of callbacks) {
+      callback();
+    }
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+
+  return {
+    contentEl,
+    iframeElements,
+    navigations,
+    runScheduledRender,
+  };
+}
+
+function createMutableMarkdownView(initialPath, initialMarkdown) {
+  const view = new MarkdownView();
+  let markdown = initialMarkdown;
+  let cursorLine = 0;
+  view.file = { path: initialPath };
+  view.editor = {
+    getValue: () => markdown,
+    getCursor: () => ({ line: cursorLine, ch: 0 }),
+    setCursorLine(line) {
+      cursorLine = line;
+    },
+    setValue(nextMarkdown) {
+      markdown = nextMarkdown;
+    },
+  };
+  view.save = async () => {};
+  return view;
+}
+
+function createEventEmitter() {
+  const handlers = new Map();
+  return {
+    on(eventName, handler) {
+      const list = handlers.get(eventName) ?? [];
+      list.push(handler);
+      handlers.set(eventName, list);
+      return { eventName, handler };
+    },
+    emit(eventName, ...args) {
+      for (const handler of handlers.get(eventName) ?? []) {
+        handler(...args);
+      }
+    },
+  };
+}
+
+test('re-renders when the same MarkdownView tab opens another note via file-open or active-leaf-change', async () => {
+  const { contentEl, iframeElements, navigations, runScheduledRender } = createSyncHarness();
+  const adapter = new TestAdapter();
+  const workspace = createWorkspace();
+  const sourceView = createMutableMarkdownView(
+    '00 - Software Factories.md',
+    '# Software Factories 101\n\n## Intro\n\nZero',
+  );
+  const leaf = {
+    app: {
+      vault: { adapter, configDir: '.obsidian' },
+      workspace,
+    },
+    contentEl,
+  };
+  const view = new SilmarilDeckView(leaf, () => sourceView);
+
+  await view.onOpen();
+  await runScheduledRender();
+  await pollFor('initial note 00 navigation', () => navigations.length === 1);
+  assert.ok([...adapter.files.values()].some((html) => html.includes('Software Factories 101')));
+
+  // Simulate Obsidian navigating the same MarkdownView leaf to a different note.
+  sourceView.file = { path: '02 - Inner Loop.md' };
+  sourceView.editor.setValue('# Inner Loop\n\n## Agenda\n\nTwo');
+  workspace.emit('file-open', sourceView.file);
+  await runScheduledRender();
+  await pollFor('same-tab file-open navigation', () => navigations.length === 2);
+  assert.ok(
+    [...adapter.files.values()].some((html) => html.includes('Inner Loop')),
+    'preview HTML must update to note 02 after same-tab file-open',
+  );
+  globalThis.window.dispatchMessage(iframeElements[1].contentWindow, {
+    type: 'silmaril-preview-ready',
+    slideId: 'overview',
+    slideIndex: 0,
+  });
+
+  // Simulate focus returning via active-leaf-change after the same view loaded note 03.
+  sourceView.file = { path: '03 - Outer Loop.md' };
+  sourceView.editor.setValue('# Outer Loop\n\n## Scope\n\nThree');
+  workspace.emit('active-leaf-change');
+  await runScheduledRender();
+  await pollFor('reused-view active-leaf-change navigation', () => navigations.length === 3);
+  assert.ok(
+    [...adapter.files.values()].some((html) => html.includes('Outer Loop')),
+    'preview HTML must update to note 03 when reused MarkdownView file path changes',
+  );
+
+  await view.onClose();
+});
+
+test('syncs edits when sourceView is stale and refreshes on vault modify/rename without self-save loops', async () => {
+  const { contentEl, iframeElements, navigations, runScheduledRender } = createSyncHarness();
+  const adapter = new TestAdapter();
+  const workspaceEvents = createEventEmitter();
+  const vaultEvents = createEventEmitter();
+  const viewA = createMutableMarkdownView('note-a.md', '# Note A\n\n## One\n\nAlpha');
+  const viewB = createMutableMarkdownView('note-b.md', '# Note B\n\n## Two\n\nBeta');
+  let activeView = viewA;
+  let registeredCreator = null;
+
+  const app = {
+    vault: {
+      adapter,
+      configDir: '.obsidian',
+      on: vaultEvents.on,
+    },
+    workspace: {
+      on: workspaceEvents.on,
+      getActiveViewOfType: () => activeView,
+      getLeavesOfType: (type) =>
+        type === 'markdown' ? [{ view: viewA }, { view: viewB }] : [],
+      registerView: (_type, creator) => {
+        registeredCreator = creator;
+      },
+    },
+  };
+
+  const plugin = new SilmarilPlugin(app);
+  await plugin.onload();
+  assert.notEqual(registeredCreator, null);
+
+  const deckView = registeredCreator({ app, contentEl });
+  await deckView.onOpen();
+  await runScheduledRender();
+  await pollFor('initial note A navigation', () => navigations.length === 1);
+
+  // Switch active view to viewB WITHOUT firing active-leaf-change, then edit in viewB.
+  activeView = viewB;
+  viewB.editor.setValue('# Note B Edited\n\n## Two\n\nUpdated');
+  workspaceEvents.emit('editor-change', viewB.editor, viewB);
+  await runScheduledRender();
+  await pollFor('editor-change on newly active MarkdownView', () => navigations.length === 2);
+  assert.ok([...adapter.files.values()].some((html) => html.includes('Note B Edited')));
+  globalThis.window.dispatchMessage(iframeElements[1].contentWindow, {
+    type: 'silmaril-preview-ready',
+    slideId: 'overview',
+    slideIndex: 0,
+  });
+
+  // Unchanged vault modify (e.g. disk flush of same content) must not trigger a loop render.
+  vaultEvents.emit('modify', viewB.file);
+  await runScheduledRender();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(navigations.length, 2, 'unchanged vault modify must not re-render');
+
+  // External/Properties modify that changes content must trigger a re-render.
+  viewB.editor.setValue('# Note B Properties\n\n## Two\n\nFrom disk');
+  vaultEvents.emit('modify', viewB.file);
+  await runScheduledRender();
+  await pollFor('vault modify navigation', () => navigations.length === 3);
+  assert.ok([...adapter.files.values()].some((html) => html.includes('Note B Properties')));
+  globalThis.window.dispatchMessage(iframeElements[2].contentWindow, {
+    type: 'silmaril-preview-ready',
+    slideId: 'overview',
+    slideIndex: 0,
+  });
+
+  // Vault rename must update the tracked path and re-render.
+  const oldPath = viewB.file.path;
+  viewB.file = { path: 'talks/note-b-renamed.md' };
+  vaultEvents.emit('rename', viewB.file, oldPath);
+  await runScheduledRender();
+  await pollFor('vault rename navigation', () => navigations.length === 4);
+
+  await deckView.onClose();
+});
+
+test('does not leak previous note slide position across note switches and uses new note cursor slide', async () => {
+  const { contentEl, iframeElements, navigations, runScheduledRender } = createSyncHarness();
+  const adapter = new TestAdapter();
+  const workspace = createWorkspace();
+  const sourceView = createMutableMarkdownView(
+    'note-a.md',
+    ['# Note A', '', '## First A', '', 'A1', '', '## Second A', '', 'A2'].join('\n'),
+  );
+  const leaf = {
+    app: {
+      vault: { adapter, configDir: '.obsidian' },
+      workspace,
+    },
+    contentEl,
+  };
+  const view = new SilmarilDeckView(leaf, () => sourceView);
+
+  await view.onOpen();
+  await runScheduledRender();
+  await pollFor('note A navigation', () => navigations.length === 1);
+  globalThis.window.dispatchMessage(iframeElements[0].contentWindow, {
+    type: 'silmaril-preview-state',
+    slideId: 'second-a',
+    slideIndex: 2,
+  });
+
+  // Switch to Note B with cursor at line 0 (overview): must NOT restore second-a / slide 2.
+  sourceView.file = { path: 'note-b.md' };
+  sourceView.editor.setValue(
+    ['# Note B', '', '## First B', '', 'B1', '', '## Second B', '', 'B2'].join('\n'),
+  );
+  sourceView.editor.setCursorLine(0);
+  workspace.emit('file-open', sourceView.file);
+  await runScheduledRender();
+  await pollFor('note B navigation', () => navigations.length === 2);
+  const noteBIframe = iframeElements[1];
+  globalThis.window.dispatchMessage(noteBIframe.contentWindow, {
+    type: 'silmaril-preview-ready',
+    slideId: 'overview',
+    slideIndex: 0,
+  });
+  assert.deepEqual(
+    noteBIframe.contentWindow.postedMessages,
+    [],
+    'switching to a new note at line 0 must stay on overview instead of restoring the previous note slide',
+  );
+  assert.deepEqual(contentEl.children, [noteBIframe]);
+
+  // Switch to Note C with cursor on its second slide: must restore Note C's second slide.
+  sourceView.file = { path: 'note-c.md' };
+  sourceView.editor.setValue(
+    ['# Note C', '', '## First C', '', 'C1', '', '## Second C', '', 'C2'].join('\n'),
+  );
+  sourceView.editor.setCursorLine(6);
+  workspace.emit('file-open', sourceView.file);
+  await runScheduledRender();
+  await pollFor('note C navigation', () => navigations.length === 3);
+  const noteCIframe = iframeElements[2];
+  globalThis.window.dispatchMessage(noteCIframe.contentWindow, {
+    type: 'silmaril-preview-ready',
+    slideId: 'overview',
+    slideIndex: 0,
+  });
+  assert.deepEqual(noteCIframe.contentWindow.postedMessages, [
+    {
+      message: {
+        type: 'silmaril-preview-restore',
+        slideId: 'second-c',
+        slideIndex: 2,
+      },
+      targetOrigin: '*',
+    },
+  ]);
+
+  await view.onClose();
+});
+
+test('does not drop a newer render when an earlier render swaps this.iframe while publish is awaiting', async () => {
+  const { contentEl, iframeElements, navigations, runScheduledRender } = createSyncHarness();
+  const adapter = new TestAdapter();
+  const workspace = createWorkspace();
+  const sourceView = createMutableMarkdownView('deck.md', '# Initial\n\n## Slide\n\nZero');
+  const leaf = {
+    app: {
+      vault: { adapter, configDir: '.obsidian' },
+      workspace,
+    },
+    contentEl,
+  };
+  const view = new SilmarilDeckView(leaf, () => sourceView);
+
+  await view.onOpen();
+  await runScheduledRender();
+  await pollFor('initial navigation', () => navigations.length === 1);
+
+  adapter.blockWrites = true;
+  sourceView.editor.setValue('# First Edit\n\n## Slide\n\nOne');
+  workspace.emit('editor-change', sourceView.editor, sourceView);
+  await runScheduledRender();
+
+  sourceView.editor.setValue('# Second Edit\n\n## Slide\n\nTwo');
+  workspace.emit('editor-change', sourceView.editor, sourceView);
+  await runScheduledRender();
+  assert.equal(adapter.pendingWrites.length, 1);
+
+  // Release Write 1 and let pendingIframe1 finish and swap into this.iframe BEFORE Write 2 resolves.
+  adapter.releaseNextWrite();
+  await pollFor(
+    'first overlapping pending iframe',
+    () => iframeElements.length === 2 && adapter.pendingWrites.length === 1,
+  );
+  const firstPendingIframe = iframeElements[1];
+  globalThis.window.dispatchMessage(firstPendingIframe.contentWindow, {
+    type: 'silmaril-preview-ready',
+    slideId: 'overview',
+    slideIndex: 0,
+  });
+  assert.deepEqual(contentEl.children, [firstPendingIframe]);
+
+  // Now release Write 2: it must still navigate and replace firstPendingIframe.
+  adapter.blockWrites = false;
+  adapter.releaseNextWrite();
+  await pollFor('second overlapping navigation after swap', () => navigations.length === 3);
+  const secondPendingIframe = iframeElements[2];
+  globalThis.window.dispatchMessage(secondPendingIframe.contentWindow, {
+    type: 'silmaril-preview-ready',
+    slideId: 'overview',
+    slideIndex: 0,
+  });
+  assert.deepEqual(contentEl.children, [secondPendingIframe]);
+  assert.ok([...adapter.files.values()].some((html) => html.includes('Second Edit')));
+
+  await view.onClose();
 });

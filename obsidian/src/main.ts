@@ -57,6 +57,18 @@ export default class SilmarilPlugin extends Plugin {
       ),
     );
     this.registerEvent(
+      this.app.workspace.on('file-open', () =>
+        this.captureActiveMarkdownView(),
+      ),
+    );
+    this.registerEvent(
+      this.app.workspace.on('editor-change', (_editor, info) => {
+        if (info instanceof MarkdownView) {
+          this.sourceView = info;
+        }
+      }),
+    );
+    this.registerEvent(
       this.app.workspace.on('editor-paste', (evt: ClipboardEvent, editor: Editor) => {
         if (!this.settings.autoEmbedPastedImages) {
           return;
@@ -76,7 +88,7 @@ export default class SilmarilPlugin extends Plugin {
     this.registerView(
       SILMARIL_VIEW_TYPE,
       (leaf) =>
-        new SilmarilDeckView(leaf, () => this.sourceView, {
+        new SilmarilDeckView(leaf, () => this.resolveSourceView(), {
           getSettings: () => this.settings,
           onPublish: () => this.publishHtml(),
           onEmbedImage: () => this.openEmbedImageModal(),
@@ -188,9 +200,24 @@ export default class SilmarilPlugin extends Plugin {
     }
   }
 
-  private openEmbedImageModal(): void {
+  private resolveSourceView(): MarkdownView | null {
     this.captureActiveMarkdownView();
-    const view = this.sourceView;
+    if (
+      this.sourceView !== null &&
+      typeof this.app.workspace.getLeavesOfType === 'function'
+    ) {
+      const markdownLeaves = this.app.workspace.getLeavesOfType('markdown');
+      const stillOpen = markdownLeaves.some((leaf) => leaf.view === this.sourceView);
+      if (!stillOpen) {
+        const fallback = markdownLeaves.find((leaf) => leaf.view instanceof MarkdownView);
+        this.sourceView = fallback?.view instanceof MarkdownView ? fallback.view : null;
+      }
+    }
+    return this.sourceView;
+  }
+
+  private openEmbedImageModal(): void {
+    const view = this.resolveSourceView();
     if (view === null) {
       new Notice('Silmaril: open a Markdown note before embedding an image.');
       return;
@@ -203,8 +230,7 @@ export default class SilmarilPlugin extends Plugin {
   }
 
   private async embedAllImages(): Promise<void> {
-    this.captureActiveMarkdownView();
-    const view = this.sourceView;
+    const view = this.resolveSourceView();
     if (view === null) {
       new Notice('Silmaril: open a Markdown note before embedding images.');
       return;
@@ -268,8 +294,7 @@ export default class SilmarilPlugin extends Plugin {
   }
 
   private async publishHtml(): Promise<void> {
-    this.captureActiveMarkdownView();
-    const view = this.sourceView;
+    const view = this.resolveSourceView();
     if (view === null || view.file === null) {
       new Notice('Silmaril: open a Markdown deck before publishing.');
       return;
