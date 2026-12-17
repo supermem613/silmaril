@@ -4,7 +4,7 @@ import { buildDocument } from "../../src/presentation/document.js";
 import { engineeringDocumentCss } from "../../src/presentation/document.css.js";
 import { buildPresentation, type PresentationSlide } from "../../src/presentation/index.js";
 import { engineeringNavigationScript, engineeringProgressMarkup } from "../../src/presentation/toggle.js";
-import { engineeringTokensCss } from "../../src/presentation/tokens.css.js";
+import { engineeringSubtitleCss, engineeringTokensCss } from "../../src/presentation/tokens.css.js";
 
 function parseHexColor(value: string): [number, number, number] {
   const normalized = value.trim().replace(/^#/, "").toLowerCase();
@@ -277,4 +277,29 @@ test("harmonizes shared Markdown content styles across presentations and documen
   assert.ok(lightAccent, "expected a --light-accent token for links");
   assert.ok(contrastRatio(darkAccent, "#000000") >= 4.5, `expected --dark-accent ${darkAccent} to meet WCAG AA contrast on black`);
   assert.ok(contrastRatio(lightAccent, "#FFFFFF") >= 4.5, `expected --light-accent ${lightAccent} to meet WCAG AA contrast on white`);
+});
+
+test("scales overview board heading via --board-title-scale without transform shrinking, with or without subtitle", () => {
+  const titleRule = extractCssRule(engineeringTokensCss, ".engineering-board-title");
+  const titleHeadingRule = extractCssRule(engineeringTokensCss, ".engineering-board-title h1");
+  const subtitleRule = extractCssRule(engineeringSubtitleCss, ".engineering-board-subtitle");
+
+  assert.match(titleRule ?? "", /top:\s*calc\(2rem\s*\*\s*var\(--board-title-scale,\s*1\)\)/i);
+  assert.match(titleHeadingRule ?? "", /font-size:\s*calc\(3\.4rem\s*\*\s*var\(--board-title-scale,\s*1\)\)/i);
+  assert.match(subtitleRule ?? "", /font-size:\s*calc\(1\.35rem\s*\*\s*var\(--board-title-scale,\s*1\)\)/i);
+  assert.match(subtitleRule ?? "", /margin:\s*calc\(0\.75rem\s*\*\s*var\(--board-title-scale,\s*1\)\)\s+0\s+0/i);
+
+  const slides: PresentationSlide[] = [
+    { id: "slide-1", title: "Slide 1", content: "<p>Slide 1</p>" },
+  ];
+  const withoutSubtitle = buildPresentation(slides, { documentTitle: "Long Title Without Subtitle" });
+  const withSubtitle = buildPresentation(slides, {
+    documentTitle: "Long Title With Subtitle",
+    documentSubtitle: "Context line",
+  });
+
+  for (const html of [withoutSubtitle, withSubtitle]) {
+    assert.match(html, /setProperty\('--board-title-scale'/);
+    assert.doesNotMatch(html, /heading\.style\.transform\s*=\s*'scale\(/);
+  }
 });

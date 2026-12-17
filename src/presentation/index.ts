@@ -91,26 +91,51 @@ function layoutSlides(slides: readonly PresentationSlide[]): SlidePlacement[] {
   });
 }
 
-function subtitleLayoutScript(boardHeight: number): string {
-  // Measure wrapping before impress caches the overview transform. Focused
-  // slides must keep their original camera positions and scales.
+function boardTitleLayoutScript(boardHeight: number): string {
+  // Reflow heading typography across the full overview width before impress
+  // caches the overview transform. Focused slides keep their original camera
+  // positions and scales.
   return `<script>
     (function () {
       var overview = document.querySelector('.engineering-board-overview');
-      var heading = overview.querySelector('.engineering-board-title');
-      var scale = Number(overview.dataset.scale || 1);
-      var reservedHeight = heading.offsetHeight + heading.offsetTop * 2;
-      var fit = Math.min(1, overview.clientHeight / (reservedHeight + ${boardHeight} / scale));
-      heading.style.transformOrigin = 'top left';
-      heading.style.transform = 'scale(' + fit + ')';
-      heading.style.top = (heading.offsetTop * fit) + 'px';
-      overview.dataset.scale = String(scale / fit);
-      overview.dataset.y = String(Number(overview.dataset.y) - reservedHeight * scale / 2);
+      var heading = overview ? overview.querySelector('.engineering-board-title') : null;
+      if (!overview || !heading || overview.clientHeight <= 0) {
+        return;
+      }
+      var baseScale = Number(overview.dataset.scale || 1);
+      var boardSpan = ${boardHeight} / baseScale;
+      var height = overview.clientHeight;
+      var fit = 1;
+      var occupied = 0;
+      for (var pass = 0; pass < 4; pass += 1) {
+        occupied = heading.offsetHeight + heading.offsetTop * 2;
+        var total = occupied + boardSpan * fit;
+        if (total <= 0) {
+          break;
+        }
+        var nextFit = Math.min(1, fit * height / total);
+        if (Math.abs(nextFit - fit) < 0.002) {
+          fit = nextFit;
+          break;
+        }
+        fit = nextFit;
+        heading.style.setProperty('--board-title-scale', String(fit));
+      }
+      heading.style.setProperty('--board-title-scale', String(fit));
+      occupied = heading.offsetHeight + heading.offsetTop * 2;
+      if (occupied + boardSpan * fit > height) {
+        fit = Math.min(1, fit * height / (occupied + boardSpan * fit));
+        heading.style.setProperty('--board-title-scale', String(fit));
+        occupied = heading.offsetHeight + heading.offsetTop * 2;
+      }
+      var nextScale = baseScale / fit;
+      overview.dataset.scale = String(nextScale);
+      overview.dataset.y = String(Number(overview.dataset.y) - occupied * nextScale / 2);
     })();
   </script>`;
 }
 
-function createOverviewStep(placements: readonly SlidePlacement[], content: string, hasSubtitle: boolean): TemplateStep {
+function createOverviewStep(placements: readonly SlidePlacement[], content: string): TemplateStep {
   const xValues = placements.map((placement) => placement.x);
   const yValues = placements.map((placement) => placement.y);
   const minX = placements.length > 0 ? Math.min(...xValues) : 0;
@@ -126,7 +151,7 @@ function createOverviewStep(placements: readonly SlidePlacement[], content: stri
     y: (minY + maxY) / 2,
     z: 0,
     scale: Number(scale.toFixed(4)),
-    content: hasSubtitle ? content + subtitleLayoutScript(boardHeight) : content,
+    content: content + boardTitleLayoutScript(boardHeight),
     className: "camera-overview engineering-board-overview",
     style: OVERVIEW_STYLE,
   };
@@ -154,7 +179,7 @@ export function buildPresentation(
   `;
   const defaultTheme = options.defaultTheme === "light" ? "light" : "dark";
   const steps: TemplateStep[] = [
-    createOverviewStep(placements, overviewContent, Boolean(options.documentSubtitle)),
+    createOverviewStep(placements, overviewContent),
     ...slides.map((slide, index) => {
       const notesTemplate = slide.notes
         ? `\n        <template class="silmaril-slide-notes">${slide.notes}</template>`

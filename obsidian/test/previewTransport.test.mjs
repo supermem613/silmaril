@@ -224,6 +224,84 @@ test('keeps a wrapping deck subtitle above the cards and preserves focused-slide
   }
 });
 
+test('reflows overview title across full board width without early wrapping or transform shrinking', async () => {
+  await import(pathToFileURL(path.join(pluginRoot, 'esbuild.mjs')).href);
+  const { renderDeck } = await import(
+    pathToFileURL(path.join(pluginRoot, '.build', 'renderAdapter.mjs')).href
+  );
+  const slides = Array.from({ length: 21 }, (_, index) => `## Slide ${index + 1}\n\nBody`).join('\n\n');
+  const withSubtitleMarkdown = [
+    '# Inner Loop: Day Zero, Harnesses, and Workers',
+    '',
+    'Standing up the factory floor, context, and worker contract',
+    'Marcus Markiewicz · Jan 2027',
+    '',
+    slides,
+  ].join('\n');
+  const withoutSubtitleMarkdown = [
+    '# Inner Loop: Day Zero, Harnesses, and Workers in Practice Across Distributed Sandboxes',
+    '',
+    slides,
+  ].join('\n');
+  const browser = await chromium.launch({ channel: 'msedge', headless: true });
+
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+
+    const { html: subtitleHtml } = await renderDeck(withSubtitleMarkdown, path.join(repoRoot, 'title-fit.md'));
+    await page.setContent(subtitleHtml);
+    await page.waitForFunction(() => document.querySelector('#overview.active'));
+    const withSubtitle = await page.evaluate(() => {
+      const overview = document.querySelector('#overview');
+      const heading = document.querySelector('.engineering-board-title');
+      const title = heading.querySelector('h1');
+      const overviewRect = overview.getBoundingClientRect();
+      const headingRect = heading.getBoundingClientRect();
+      const cardTop = Math.min(...Array.from(document.querySelectorAll('.engineering-card'),
+        (card) => card.getBoundingClientRect().top));
+      const titleStyle = getComputedStyle(title);
+      const scaleVar = parseFloat(heading.style.getPropertyValue('--board-title-scale') || '1');
+      return {
+        transform: getComputedStyle(heading).transform,
+        scaleVar,
+        titleHeight: title.offsetHeight,
+        titleLineHeight: parseFloat(titleStyle.lineHeight),
+        leftInset: headingRect.left - overviewRect.left,
+        rightInset: overviewRect.right - headingRect.right,
+        headingBottom: headingRect.bottom,
+        cardTop,
+      };
+    });
+    assert.equal(withSubtitle.transform, 'none', JSON.stringify(withSubtitle));
+    assert.ok(withSubtitle.scaleVar > 0 && withSubtitle.scaleVar < 1, JSON.stringify(withSubtitle));
+    assert.ok(withSubtitle.titleHeight <= withSubtitle.titleLineHeight * 1.35, JSON.stringify(withSubtitle));
+    assert.ok(Math.abs(withSubtitle.rightInset - withSubtitle.leftInset) <= 4, JSON.stringify(withSubtitle));
+    assert.ok(withSubtitle.headingBottom <= withSubtitle.cardTop, JSON.stringify(withSubtitle));
+
+    const { html: noSubtitleHtml } = await renderDeck(withoutSubtitleMarkdown, path.join(repoRoot, 'title-only.md'));
+    await page.setContent(noSubtitleHtml);
+    await page.waitForFunction(() => document.querySelector('#overview.active'));
+    const withoutSubtitle = await page.evaluate(() => {
+      const heading = document.querySelector('.engineering-board-title');
+      const headingRect = heading.getBoundingClientRect();
+      const cardTop = Math.min(...Array.from(document.querySelectorAll('.engineering-card'),
+        (card) => card.getBoundingClientRect().top));
+      const scaleVar = parseFloat(heading.style.getPropertyValue('--board-title-scale') || '1');
+      return {
+        scaleVar,
+        headingTop: headingRect.top,
+        headingBottom: headingRect.bottom,
+        cardTop,
+      };
+    });
+    assert.ok(withoutSubtitle.scaleVar > 0 && withoutSubtitle.scaleVar < 1, JSON.stringify(withoutSubtitle));
+    assert.ok(withoutSubtitle.headingTop >= 0 && withoutSubtitle.headingBottom <= withoutSubtitle.cardTop,
+      JSON.stringify(withoutSubtitle));
+  } finally {
+    await browser.close();
+  }
+});
+
 test('uses the injected resource URL and cleans up its managed file', async () => {
   const calls = [];
   const transport = createPreviewTransport({

@@ -1,8 +1,8 @@
 export const engineeringSubtitleCss = `
   .engineering-board-subtitle {
-    margin: 0.75rem 0 0;
+    margin: calc(0.75rem * var(--board-title-scale, 1)) 0 0;
     color: var(--muted);
-    font-size: 1.35rem;
+    font-size: calc(1.35rem * var(--board-title-scale, 1));
     line-height: 1.5;
     overflow-wrap: anywhere;
   }
@@ -184,7 +184,7 @@ export const engineeringTokensCss = `
 
   .engineering-board-title {
     position: absolute;
-    top: 2rem;
+    top: calc(2rem * var(--board-title-scale, 1));
     left: 3rem;
     right: 3rem;
     color: var(--text);
@@ -193,7 +193,7 @@ export const engineeringTokensCss = `
 
   .engineering-board-title h1 {
     margin: 0;
-    font-size: 3.4rem;
+    font-size: calc(3.4rem * var(--board-title-scale, 1));
     font-weight: 650;
     letter-spacing: -0.035em;
     line-height: 1;
