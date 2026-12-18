@@ -41,6 +41,7 @@ export interface IsoBox {
   readonly d: number;
   readonly h: number;
   readonly r?: number;
+  readonly taper?: number;
 }
 
 export type IsoAxis = "x" | "y" | "z";
@@ -578,18 +579,24 @@ export function createIso(options: IsoProjectionOptions = {}): IsoProjection {
   };
 
   const slab = (box: IsoBox, slabOptions: { readonly frontEdge?: boolean } = {}): IsoFaces => {
-    const { x, y, z, w, d, h, r = 0 } = box;
+    const { x, y, z, w, d, h, r = 0, taper = 0 } = box;
     assertFinite(z, "z");
     assertPositive(h, "h");
     const frontEdge = slabOptions.frontEdge ?? true;
     const { points, mid, split } = rrect(x, y, w, d, r);
+    const t = Math.min(0.45, Math.max(0, taper));
+    const cx = x + w * 0.5;
+    const cy = y + d * 0.5;
+    const topPointAt = (px: number, py: number): GroundPoint =>
+      t > 0 ? [cx + (px - cx) * (1 - 2 * t), cy + (py - cy) * (1 - 2 * t)] : [px, py];
     const frontLen = split + 1;
     const low = new Array<ScreenPoint>(frontLen);
     const high = new Array<ScreenPoint>(frontLen);
     for (let i = 0; i < frontLen; i += 1) {
       const [px, py] = points[i];
+      const [tx, ty] = topPointAt(px, py);
       low[i] = iso(px, py, z);
-      high[i] = iso(px, py, z + h);
+      high[i] = iso(tx, ty, z + h);
     }
 
     const leftPts = new Array<ScreenPoint>((mid + 1) * 2);
@@ -607,7 +614,8 @@ export function createIso(options: IsoProjectionOptions = {}): IsoProjection {
 
     const topPts = new Array<ScreenPoint>(points.length);
     for (let i = 0; i < points.length; i += 1) {
-      topPts[i] = iso(points[i][0], points[i][1], z + h);
+      const [tx, ty] = topPointAt(points[i][0], points[i][1]);
+      topPts[i] = iso(tx, ty, z + h);
     }
 
     const uprightIndices = frontEdge ? [0, mid, split] : [0, split];
@@ -729,64 +737,144 @@ export function createIso(options: IsoProjectionOptions = {}): IsoProjection {
     const rz = assertFinite(spec.rz ?? 0, "rz");
     const pivot: WorldPoint = spec.pivot ?? [x + w * 0.5, y + d * 0.5, z];
     const { transformPoint, transformVector } = makeEulerTransform(rx, ry, rz, pivot);
-
-    const localCorners: readonly WorldPoint[] = [
-      [x, y, z],
-      [x + w, y, z],
-      [x + w, y + d, z],
-      [x, y + d, z],
-      [x, y, z + h],
-      [x + w, y, z + h],
-      [x + w, y + d, z + h],
-      [x, y + d, z + h],
-    ];
-    const worldCorners = localCorners.map((pt) => transformPoint(pt));
-    const screenCorners = worldCorners.map(([wx, wy, wz]) => iso(wx, wy, wz));
-
-    const faceDefs: readonly {
-      readonly name: IsoBoxFaceName;
-      readonly indices: readonly [number, number, number, number];
-      readonly normal: WorldPoint;
-    }[] = [
-      { name: "top", indices: [4, 5, 6, 7], normal: [0, 0, 1] },
-      { name: "bottom", indices: [0, 3, 2, 1], normal: [0, 0, -1] },
-      { name: "front", indices: [3, 2, 6, 7], normal: [0, 1, 0] },
-      { name: "back", indices: [1, 0, 4, 5], normal: [0, -1, 0] },
-      { name: "right", indices: [1, 2, 6, 5], normal: [1, 0, 0] },
-      { name: "left", indices: [0, 3, 7, 4], normal: [-1, 0, 0] },
-    ];
+    const cornerR = Math.max(0, spec.r ?? 0);
 
     let top = "";
     let left = "";
     let right = "";
     let edges = "";
     const visibleFaces = new Set<IsoBoxFaceName>();
-    const emittedEdges = new Set<string>();
 
-    for (let i = 0; i < faceDefs.length; i += 1) {
-      const def = faceDefs[i];
-      const [nx, ny, nz] = transformVector(def.normal);
-      // Isometric viewer direction is parallel to (+1, +1, +1).
-      if (nx + ny + nz <= EPSILON) {
-        continue;
+    if (cornerR > EPSILON) {
+      const { points: ring2D } = rrect(x, y, w, d, cornerR);
+      const n = ring2D.length;
+      const botScreen = new Array<ScreenPoint>(n);
+      const topScreen = new Array<ScreenPoint>(n);
+      for (let i = 0; i < n; i += 1) {
+        const [px, py] = ring2D[i];
+        const bw = transformPoint([px, py, z]);
+        const tw = transformPoint([px, py, z + h]);
+        botScreen[i] = iso(bw[0], bw[1], bw[2]);
+        topScreen[i] = iso(tw[0], tw[1], tw[2]);
       }
-      visibleFaces.add(def.name);
-      const pts = def.indices.map((idx) => screenCorners[idx]);
-      const facePath = pathOf(pts, true);
-      if (nz >= 0.55) {
-        top += facePath;
-      } else if (ny - nx >= 0) {
-        left += facePath;
-      } else {
-        right += facePath;
+
+      const [tnx, tny, tnz] = transformVector([0, 0, 1]);
+      const topVisible = tnx + tny + tnz > EPSILON;
+      const botVisible = -(tnx + tny + tnz) > EPSILON;
+      if (topVisible) {
+        visibleFaces.add("top");
       }
-      for (let e = 0; e < 4; e += 1) {
-        const a = def.indices[e];
-        const b = def.indices[(e + 1) % 4];
-        const key = a < b ? `${a}-${b}` : `${b}-${a}`;
-        if (!emittedEdges.has(key)) {
-          emittedEdges.add(key);
-          edges += seg(screenCorners[a], screenCorners[b]);
+      if (botVisible) {
+        visibleFaces.add("bottom");
+      }
+
+      // Compute outward normal of each rounded perimeter strip in world space to classify visible walls.
+      let area = 0;
+      for (let i = 0; i < n; i += 1) {
+        const [ax, ay] = ring2D[i];
+        const [bx, by] = ring2D[(i + 1) % n];
+        area += ax * by - bx * ay;
+      }
+      const sign = Math.sign(area) || 1;
+      for (let i = 0; i < n; i += 1) {
+        const a = ring2D[i];
+        const b = ring2D[(i + 1) % n];
+        const lnx = (b[1] - a[1]) * sign;
+        const lny = (a[0] - b[0]) * sign;
+        const [wnx, wny, wnz] = transformVector([lnx, lny, 0]);
+        if (wnx + wny + wnz > EPSILON) {
+          const j = (i + 1) % n;
+          const quadPath = pathOf([botScreen[i], botScreen[j], topScreen[j], topScreen[i]], true);
+          if (wnz >= 0.55) {
+            top += quadPath;
+          } else if (wny - wnx >= 0) {
+            left += quadPath;
+          } else {
+            right += quadPath;
+          }
+          edges += seg(botScreen[i], botScreen[j]) + seg(topScreen[i], topScreen[j]);
+        }
+      }
+
+      for (const sideDef of [
+        { name: "front" as IsoBoxFaceName, normal: [0, 1, 0] as WorldPoint },
+        { name: "back" as IsoBoxFaceName, normal: [0, -1, 0] as WorldPoint },
+        { name: "right" as IsoBoxFaceName, normal: [1, 0, 0] as WorldPoint },
+        { name: "left" as IsoBoxFaceName, normal: [-1, 0, 0] as WorldPoint },
+      ]) {
+        const [snx, sny, snz] = transformVector(sideDef.normal);
+        if (snx + sny + snz > EPSILON) {
+          visibleFaces.add(sideDef.name);
+        }
+      }
+
+      const capScreen = topVisible ? topScreen : botVisible ? botScreen : null;
+      if (capScreen) {
+        const capNormal: WorldPoint = topVisible ? [tnx, tny, tnz] : [-tnx, -tny, -tnz];
+        const capPath = pathOf(capScreen, true);
+        if (capNormal[2] >= 0.55) {
+          top += capPath;
+        } else if (capNormal[1] - capNormal[0] >= 0) {
+          left += capPath;
+        } else {
+          right += capPath;
+        }
+        edges += capPath;
+      }
+    } else {
+      const localCorners: readonly WorldPoint[] = [
+        [x, y, z],
+        [x + w, y, z],
+        [x + w, y + d, z],
+        [x, y + d, z],
+        [x, y, z + h],
+        [x + w, y, z + h],
+        [x + w, y + d, z + h],
+        [x, y + d, z + h],
+      ];
+      const worldCorners = localCorners.map((pt) => transformPoint(pt));
+      const screenCorners = worldCorners.map(([wx, wy, wz]) => iso(wx, wy, wz));
+
+      const faceDefs: readonly {
+        readonly name: IsoBoxFaceName;
+        readonly indices: readonly [number, number, number, number];
+        readonly normal: WorldPoint;
+      }[] = [
+        { name: "top", indices: [4, 5, 6, 7], normal: [0, 0, 1] },
+        { name: "bottom", indices: [0, 3, 2, 1], normal: [0, 0, -1] },
+        { name: "front", indices: [3, 2, 6, 7], normal: [0, 1, 0] },
+        { name: "back", indices: [1, 0, 4, 5], normal: [0, -1, 0] },
+        { name: "right", indices: [1, 2, 6, 5], normal: [1, 0, 0] },
+        { name: "left", indices: [0, 3, 7, 4], normal: [-1, 0, 0] },
+      ];
+
+      const emittedEdges = new Set<string>();
+
+      for (let i = 0; i < faceDefs.length; i += 1) {
+        const def = faceDefs[i];
+        const [nx, ny, nz] = transformVector(def.normal);
+        // Isometric viewer direction is parallel to (+1, +1, +1).
+        if (nx + ny + nz <= EPSILON) {
+          continue;
+        }
+        visibleFaces.add(def.name);
+        const pts = def.indices.map((idx) => screenCorners[idx]);
+        const facePath = pathOf(pts, true);
+        if (nz >= 0.55) {
+          top += facePath;
+        } else if (ny - nx >= 0) {
+          left += facePath;
+        } else {
+          right += facePath;
+        }
+        for (let e = 0; e < 4; e += 1) {
+          const a = def.indices[e];
+          const b = def.indices[(e + 1) % 4];
+          const key = a < b ? `${a}-${b}` : `${b}-${a}`;
+          if (!emittedEdges.has(key)) {
+            emittedEdges.add(key);
+            edges += seg(screenCorners[a], screenCorners[b]);
+          }
         }
       }
     }
@@ -796,7 +884,8 @@ export function createIso(options: IsoProjectionOptions = {}): IsoProjection {
         return transformPoint([x + u * w, y + v * d, z + h]);
       }
       if (faceName === "bottom") {
-        return transformPoint([x + u * w, y + v * d, z]);
+        // Flip v so (du x dv) follows the outward -z normal and v=0 maps to the raised top edge when hinged around y.
+        return transformPoint([x + u * w, y + (1 - v) * d, z]);
       }
       if (faceName === "front") {
         return transformPoint([x + u * w, y + d, z + (1 - v) * h]);

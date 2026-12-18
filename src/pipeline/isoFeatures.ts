@@ -11,9 +11,9 @@ import {
 
 export type IsoViewAngle = 0 | 90 | 180 | 270;
 export type IsoVerticalFace = "front" | "right" | "back" | "left";
-export type IsoFeatureFace = "top" | IsoVerticalFace;
-export type IsoFeatureFill = "none" | "surface" | "etch" | "accent" | "top" | "left" | "right";
-export type IsoGridStyle = "lines" | "cells" | "filled" | "dots" | "slots" | "honeycomb";
+export type IsoFeatureFace = "top" | "bottom" | IsoVerticalFace;
+export type IsoFeatureFill = "none" | "surface" | "etch" | "accent" | "top" | "left" | "right" | (string & {});
+export type IsoGridStyle = "lines" | "cells" | "filled" | "dots" | "slots" | "slits" | "honeycomb";
 export type IsoFeatureState = "normal" | "on" | "partial" | "off";
 
 export interface IsoGridFeature {
@@ -30,6 +30,9 @@ export interface IsoGridFeature {
   readonly active: ReadonlySet<string>;
   readonly state: IsoFeatureState;
   readonly dashed: boolean;
+  readonly color?: string;
+  readonly fill?: string;
+  readonly stroke?: string;
 }
 
 export interface IsoRingFeature {
@@ -40,10 +43,13 @@ export interface IsoRingFeature {
   readonly radius: number;
   readonly rings: number | readonly number[];
   readonly spokes: number;
+  readonly blades?: number;
   readonly segments: number;
   readonly fill: IsoFeatureFill;
   readonly state: IsoFeatureState;
   readonly dashed: boolean;
+  readonly color?: string;
+  readonly stroke?: string;
 }
 
 export interface IsoRectFeature {
@@ -53,9 +59,12 @@ export interface IsoRectFeature {
   readonly v: number;
   readonly w: number;
   readonly h: number;
+  readonly r?: number;
   readonly fill: IsoFeatureFill;
   readonly state: IsoFeatureState;
   readonly dashed: boolean;
+  readonly color?: string;
+  readonly stroke?: string;
 }
 
 export interface IsoPolylineFeature {
@@ -65,6 +74,8 @@ export interface IsoPolylineFeature {
   readonly close: boolean;
   readonly state: IsoFeatureState;
   readonly dashed: boolean;
+  readonly color?: string;
+  readonly stroke?: string;
 }
 
 export type IsoFaceFeature =
@@ -165,7 +176,7 @@ export function rotVerticalFace(face: IsoVerticalFace, view: IsoViewAngle): IsoV
 }
 
 export function rotFeatureFace(face: IsoFeatureFace, view: IsoViewAngle): IsoFeatureFace {
-  return face === "top" ? "top" : rotVerticalFace(face, view);
+  return face === "top" || face === "bottom" ? face : rotVerticalFace(face, view);
 }
 
 export function rotTopUV(u: number, v: number, view: IsoViewAngle): readonly [number, number] {
@@ -343,26 +354,26 @@ function strokeClassFor(state: IsoFeatureState, dashed: boolean, strong = false)
   return base;
 }
 
-function fillClassFor(fill: IsoFeatureFill): string {
+function fillPathAttrs(fill: IsoFeatureFill, accentColor?: string): string {
   if (fill === "accent") {
-    return "fill-accent";
+    return accentColor
+      ? `class="fill-accent" style="fill:${accentColor}"`
+      : 'class="fill-accent"';
   }
   if (fill === "etch") {
-    return "fill-etch";
+    return 'class="fill-etch"';
   }
   if (fill === "surface") {
-    return "fill-surface";
+    return 'class="fill-surface"';
   }
-  if (fill === "top") {
-    return "top";
+  if (fill === "top" || fill === "left" || fill === "right") {
+    return `class="${fill}"`;
   }
-  if (fill === "left") {
-    return "left";
-  }
-  if (fill === "right") {
-    return "right";
-  }
-  return "";
+  return `style="fill:${fill};stroke:none"`;
+}
+
+function strokeStyleAttr(strokeColor?: string): string {
+  return strokeColor ? ` style="stroke:${strokeColor}"` : "";
 }
 
 export function axisBoxFaceMapper(box: IsoBox): (face: IsoFeatureFace, u: number, v: number) => WorldPoint {
@@ -370,6 +381,9 @@ export function axisBoxFaceMapper(box: IsoBox): (face: IsoFeatureFace, u: number
   return (face, u, v) => {
     if (face === "top") {
       return [x + u * w, y + v * d, z + h];
+    }
+    if (face === "bottom") {
+      return [x + u * w, y + (1 - v) * d, z];
     }
     if (face === "front") {
       return [x + u * w, y + d, z + (1 - v) * h];
@@ -388,7 +402,7 @@ export function faceDimensionsFor(
   face: IsoFeatureFace,
   dims: { readonly w: number; readonly d: number; readonly h: number },
 ): readonly [number, number] {
-  if (face === "top") {
+  if (face === "top" || face === "bottom") {
     return [dims.w, dims.d];
   }
   if (face === "front" || face === "back") {
@@ -418,20 +432,44 @@ export function renderFaceFeatures(
     }
 
     if (f.kind === "rect") {
-      const quadPath = k.pathOf(
-        [
-          proj(f.face, f.u, f.v),
-          proj(f.face, f.u + f.w, f.v),
-          proj(f.face, f.u + f.w, f.v + f.h),
-          proj(f.face, f.u, f.v + f.h),
-        ],
-        true,
-      );
-      if (f.fill !== "none") {
-        out += `<path class="${fillClassFor(f.fill)}" d="${quadPath}"/>`;
+      let quadPath: string;
+      if (f.r && f.r > 0) {
+        const [spanU, spanV] = faceDimensionsFor(f.face, dims);
+        const ru = spanU > 0 ? Math.min(f.w * 0.48, f.r / spanU) : 0;
+        const rv = spanV > 0 ? Math.min(f.h * 0.48, f.r / spanV) : 0;
+        const arcSteps = 4;
+        const corners: readonly [number, number, number][] = [
+          [f.u + f.w - ru, f.v + rv, -Math.PI / 2],
+          [f.u + f.w - ru, f.v + f.h - rv, 0],
+          [f.u + ru, f.v + f.h - rv, Math.PI / 2],
+          [f.u + ru, f.v + rv, Math.PI],
+        ];
+        const pts: ScreenPoint[] = [];
+        for (let c = 0; c < 4; c += 1) {
+          const [cu, cv, startAng] = corners[c];
+          for (let s = 0; s <= arcSteps; s += 1) {
+            const ang = startAng + (s / arcSteps) * (Math.PI / 2);
+            pts.push(proj(f.face, cu + ru * Math.cos(ang), cv + rv * Math.sin(ang)));
+          }
+        }
+        quadPath = k.pathOf(pts, true);
+      } else {
+        quadPath = k.pathOf(
+          [
+            proj(f.face, f.u, f.v),
+            proj(f.face, f.u + f.w, f.v),
+            proj(f.face, f.u + f.w, f.v + f.h),
+            proj(f.face, f.u, f.v + f.h),
+          ],
+          true,
+        );
       }
-      if (f.fill === "none" || f.dashed || f.state === "on" || f.state === "partial") {
-        out += `<path class="${strokeClassFor(f.state, f.dashed)}" d="${quadPath}"/>`;
+      const effectiveStroke = f.stroke ?? f.color;
+      if (f.fill !== "none") {
+        out += `<path ${fillPathAttrs(f.fill, f.color)} d="${quadPath}"/>`;
+      }
+      if (f.fill === "none" || f.dashed || f.state === "on" || f.state === "partial" || effectiveStroke !== undefined) {
+        out += `<path class="${strokeClassFor(f.state, f.dashed)}"${strokeStyleAttr(effectiveStroke)} d="${quadPath}"/>`;
       }
       continue;
     }
@@ -439,7 +477,8 @@ export function renderFaceFeatures(
     if (f.kind === "polyline") {
       const pts = f.points.map(([u, v]) => proj(f.face, u, v));
       const d = k.pathOf(pts, f.close);
-      out += `<path class="${strokeClassFor(f.state, f.dashed, f.state === "normal")}" d="${d}"/>`;
+      const effectiveStroke = f.stroke ?? f.color;
+      out += `<path class="${strokeClassFor(f.state, f.dashed, f.state === "normal")}"${strokeStyleAttr(effectiveStroke)} d="${d}"/>`;
       continue;
     }
 
@@ -467,7 +506,41 @@ export function renderFaceFeatures(
       }
 
       if (f.fill !== "none" && ringPaths.length > 0) {
-        out += `<path class="${fillClassFor(f.fill)}" d="${ringPaths[0]}"/>`;
+        out += `<path ${fillPathAttrs(f.fill, f.color)} d="${ringPaths[0]}"/>`;
+      }
+
+      if (f.blades && f.blades > 0 && radii.length > 0) {
+        const outerR = radii[0] * 0.94;
+        const innerR = radii.length > 1 ? radii[radii.length - 1] : outerR * 0.30;
+        const oru = spanU > 0 ? outerR / spanU : 0;
+        const orv = spanV > 0 ? outerR / spanV : 0;
+        const iru = spanU > 0 ? innerR / spanU : 0;
+        const irv = spanV > 0 ? innerR / spanV : 0;
+        const bladeStep = (Math.PI * 2) / f.blades;
+        let bladeD = "";
+        for (let b = 0; b < f.blades; b += 1) {
+          const a0 = b * bladeStep;
+          const sweep = bladeStep * 0.64;
+          const curl = bladeStep * 0.44;
+          const leadPts: ScreenPoint[] = [];
+          const trailPts: ScreenPoint[] = [];
+          const steps = 4;
+          for (let s = 0; s <= steps; s += 1) {
+            const t = s / steps;
+            const ru = iru + (oru - iru) * t;
+            const rv = irv + (orv - irv) * t;
+            const aLead = a0 + curl * (t * t * 0.7 + t * 0.3);
+            const aTrail = a0 + sweep * (0.48 + 0.52 * t) + curl * (t * t * 0.45);
+            leadPts.push(proj(f.face, f.u + ru * Math.cos(aLead), f.v + rv * Math.sin(aLead)));
+            trailPts.push(proj(f.face, f.u + ru * Math.cos(aTrail), f.v + rv * Math.sin(aTrail)));
+          }
+          bladeD += k.pathOf([...leadPts, ...trailPts.reverse()], true);
+        }
+        const effectiveBladeStroke = f.stroke ?? f.color;
+        out += `<path class="left" d="${bladeD}"/><path class="etch"${strokeStyleAttr(effectiveBladeStroke)} d="${bladeD}"/>`;
+        if (radii.length > 1) {
+          out += `<path class="top" d="${ringPaths[ringPaths.length - 1]}"/>`;
+        }
       }
 
       let strokeD = ringPaths.join("");
@@ -490,13 +563,47 @@ export function renderFaceFeatures(
       }
 
       if (strokeD) {
-        out += `<path class="${strokeClassFor(f.state, f.dashed)}" d="${strokeD}"/>`;
+        const effectiveStroke = f.stroke ?? f.color;
+        out += `<path class="${strokeClassFor(f.state, f.dashed)}"${strokeStyleAttr(effectiveStroke)} d="${strokeD}"/>`;
       }
       continue;
     }
 
     // f.kind === "grid"
     const cls = strokeClassFor(f.state, f.dashed);
+    const gridStrokeColor = f.stroke ?? (f.style === "lines" || f.style === "slits" || f.style === "honeycomb" ? f.color : undefined);
+    if (f.style === "slits") {
+      let d = "";
+      if (f.cols >= f.rows) {
+        const cellW = f.w / f.cols;
+        const cellH = f.h / f.rows;
+        const padV = cellH * f.gap * 0.5;
+        for (let r = 0; r < f.rows; r += 1) {
+          const v0 = f.v + r * cellH + padV;
+          const v1 = f.v + (r + 1) * cellH - padV;
+          for (let c = 0; c < f.cols; c += 1) {
+            const u = f.u + (c + 0.5) * cellW;
+            d += k.seg(proj(f.face, u, v0), proj(f.face, u, v1));
+          }
+        }
+      } else {
+        const cellW = f.w / f.cols;
+        const cellH = f.h / f.rows;
+        const padU = cellW * f.gap * 0.5;
+        for (let c = 0; c < f.cols; c += 1) {
+          const u0 = f.u + c * cellW + padU;
+          const u1 = f.u + (c + 1) * cellW - padU;
+          for (let r = 0; r < f.rows; r += 1) {
+            const v = f.v + (r + 0.5) * cellH;
+            d += k.seg(proj(f.face, u0, v), proj(f.face, u1, v));
+          }
+        }
+      }
+      if (d) {
+        out += `<path class="${cls}"${strokeStyleAttr(gridStrokeColor)} d="${d}"/>`;
+      }
+      continue;
+    }
     if (f.style === "lines") {
       let d = "";
       for (let c = 0; c <= f.cols; c += 1) {
@@ -508,7 +615,7 @@ export function renderFaceFeatures(
         d += k.seg(proj(f.face, f.u, v), proj(f.face, f.u + f.w, v));
       }
       if (d) {
-        out += `<path class="${cls}" d="${d}"/>`;
+        out += `<path class="${cls}"${strokeStyleAttr(gridStrokeColor)} d="${d}"/>`;
       }
       continue;
     }
@@ -534,7 +641,7 @@ export function renderFaceFeatures(
         }
       }
       if (d) {
-        out += `<path class="${cls}" d="${d}"/>`;
+        out += `<path class="${cls}"${strokeStyleAttr(gridStrokeColor)} d="${d}"/>`;
       }
       continue;
     }
@@ -599,13 +706,22 @@ export function renderFaceFeatures(
     }
 
     if (fillEtchD) {
-      out += `<path class="fill-etch" d="${fillEtchD}"/>`;
+      if (f.fill && f.fill !== "none") {
+        out += `<path ${fillPathAttrs(f.fill, f.color)} d="${fillEtchD}"/>`;
+      } else if (f.color && f.active.size === 0) {
+        out += `<path style="fill:${f.color};stroke:none" d="${fillEtchD}"/>`;
+      } else {
+        out += `<path class="fill-etch" d="${fillEtchD}"/>`;
+      }
     }
     if (fillAccentD) {
-      out += `<path class="fill-accent" d="${fillAccentD}"/>`;
+      out += f.color
+        ? `<path class="fill-accent" style="fill:${f.color}" d="${fillAccentD}"/>`
+        : `<path class="fill-accent" d="${fillAccentD}"/>`;
     }
     if (strokeD) {
-      out += `<path class="${cls}" d="${strokeD}"/>`;
+      const effectiveGridStroke = f.stroke ?? (f.active.size === 0 ? f.color : undefined);
+      out += `<path class="${cls}"${strokeStyleAttr(effectiveGridStroke)} d="${strokeD}"/>`;
     }
   }
 
@@ -700,6 +816,8 @@ export function renderRing3D(
   fill: IsoFeatureFill,
   state: IsoFeatureState,
   dashed: boolean,
+  color?: string,
+  stroke?: string,
 ): string {
   const radii: number[] = typeof rings === "number"
     ? rings > 1
@@ -709,7 +827,7 @@ export function renderRing3D(
   const paths = radii.map((r) => k.ring(plane, center, r, segments));
   let out = "";
   if (fill !== "none" && paths.length > 0) {
-    out += `<path class="${fillClassFor(fill)}" d="${paths[0]}"/>`;
+    out += `<path ${fillPathAttrs(fill, color)} d="${paths[0]}"/>`;
   }
   let strokeD = paths.join("");
   if (spokes > 0 && radii.length > 0) {
@@ -733,7 +851,8 @@ export function renderRing3D(
     }
   }
   if (strokeD) {
-    out += `<path class="${strokeClassFor(state, dashed, true)}" d="${strokeD}"/>`;
+    const effectiveStroke = stroke ?? color;
+    out += `<path class="${strokeClassFor(state, dashed, true)}"${strokeStyleAttr(effectiveStroke)} d="${strokeD}"/>`;
   }
   return out;
 }

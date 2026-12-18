@@ -51,9 +51,28 @@ export type {
 } from "./isoFeatures.js";
 
 export type IsoState = "normal" | "on" | "partial" | "off";
+export type IsoStyle = "default" | "technical";
 export type IsoFaceSide = "front" | "side" | "right" | "back" | "left" | "both" | "all";
 export type IsoLabelSide = "auto" | "start" | "end";
 export type IsoLabelPlacement = "top" | "side";
+
+export interface IsoPalette {
+  readonly surface?: string;
+  readonly ink?: string;
+  readonly accent?: string;
+  readonly top?: string;
+  readonly left?: string;
+  readonly right?: string;
+  readonly edge?: string;
+  readonly etch?: string;
+  readonly muted?: string;
+}
+
+export interface IsoColorStyle {
+  readonly color?: string;
+  readonly fill?: string;
+  readonly stroke?: string;
+}
 
 export interface IsoLightDetail {
   readonly sides: readonly IsoVerticalFace[];
@@ -72,9 +91,10 @@ export interface IsoInlineLabel {
   readonly value?: string;
   readonly side?: IsoLabelSide;
   readonly placement?: IsoLabelPlacement;
+  readonly color?: string;
 }
 
-export interface IsoBoxPart {
+export interface IsoBoxPart extends IsoColorStyle {
   readonly kind: "box";
   readonly id?: string;
   readonly x: number;
@@ -84,6 +104,7 @@ export interface IsoBoxPart {
   readonly d: number;
   readonly h: number;
   readonly r?: number;
+  readonly taper?: number;
   readonly rx?: number;
   readonly ry?: number;
   readonly rz?: number;
@@ -97,7 +118,7 @@ export interface IsoBoxPart {
   readonly label?: IsoInlineLabel;
 }
 
-export interface IsoCylinderPart {
+export interface IsoCylinderPart extends IsoColorStyle {
   readonly kind: "cylinder";
   readonly id?: string;
   readonly x: number;
@@ -117,7 +138,7 @@ export interface IsoCylinderPart {
   readonly label?: IsoInlineLabel;
 }
 
-export interface IsoRisingChild {
+export interface IsoRisingChild extends IsoColorStyle {
   readonly kind: "rising";
   readonly id?: string;
   readonly x: number;
@@ -135,7 +156,7 @@ export interface IsoRisingChild {
   readonly label?: IsoInlineLabel;
 }
 
-export interface IsoSolidChild {
+export interface IsoSolidChild extends IsoColorStyle {
   readonly kind: "box";
   readonly id?: string;
   readonly x: number;
@@ -154,7 +175,7 @@ export interface IsoSolidChild {
   readonly label?: IsoInlineLabel;
 }
 
-export interface IsoCylinderChild {
+export interface IsoCylinderChild extends IsoColorStyle {
   readonly kind: "cylinder";
   readonly id?: string;
   readonly x: number;
@@ -174,7 +195,7 @@ export interface IsoCylinderChild {
   readonly label?: IsoInlineLabel;
 }
 
-export interface IsoExtrudeChild {
+export interface IsoExtrudeChild extends IsoColorStyle {
   readonly kind: "extrude";
   readonly id?: string;
   readonly points: readonly GroundPoint[];
@@ -194,7 +215,7 @@ export type IsoEnclosureChild =
   | IsoCylinderChild
   | IsoExtrudeChild;
 
-export interface IsoEnclosurePart {
+export interface IsoEnclosurePart extends IsoColorStyle {
   readonly kind: "enclosure";
   readonly id?: string;
   readonly x: number;
@@ -214,7 +235,7 @@ export interface IsoEnclosurePart {
   readonly label?: IsoInlineLabel;
 }
 
-export interface IsoExtrudePart {
+export interface IsoExtrudePart extends IsoColorStyle {
   readonly kind: "extrude";
   readonly id?: string;
   readonly points: readonly GroundPoint[];
@@ -242,6 +263,8 @@ export interface IsoRingPart {
   readonly fill: IsoFeatureFill;
   readonly state: IsoState;
   readonly dashed: boolean;
+  readonly color?: string;
+  readonly stroke?: string;
   readonly label?: IsoInlineLabel;
 }
 
@@ -252,6 +275,8 @@ export interface IsoLinePart {
   readonly close: boolean;
   readonly state: IsoState;
   readonly dashed: boolean;
+  readonly color?: string;
+  readonly stroke?: string;
   readonly label?: IsoInlineLabel;
 }
 
@@ -270,6 +295,7 @@ export interface IsoCable {
   readonly z?: number;
   readonly state: IsoState;
   readonly dashed?: boolean;
+  readonly color?: string;
 }
 
 export interface IsoLabelSpec {
@@ -279,12 +305,15 @@ export interface IsoLabelSpec {
   readonly value?: string;
   readonly side: IsoLabelSide;
   readonly placement: IsoLabelPlacement;
+  readonly color?: string;
 }
 
 export type IsoWidth = number | "auto";
 
 export interface IsoSpec {
   readonly title?: string;
+  readonly style: IsoStyle;
+  readonly colors?: IsoPalette;
   readonly view: IsoViewAngle;
   readonly width: IsoWidth;
   readonly pad: number;
@@ -328,9 +357,10 @@ const ISO_SCOPE_SENTINEL = "__SILMARIL_ISO_SCOPE__";
 const GRAPHEME_SEGMENTER = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 const ALLOWED_STATES = new Set<IsoState>(["normal", "on", "partial", "off"]);
+const ALLOWED_STYLES = new Set<IsoStyle>(["default", "technical"]);
 const ALLOWED_AXES = new Set<IsoAxis>(["x", "y", "z"]);
-const ALLOWED_FEATURE_FACES = new Set<IsoFeatureFace>(["top", "front", "right", "back", "left"]);
-const ALLOWED_FEATURE_FILLS = new Set<IsoFeatureFill>([
+const ALLOWED_FEATURE_FACES = new Set<IsoFeatureFace>(["top", "bottom", "front", "right", "back", "left"]);
+const ALLOWED_FEATURE_FILLS = new Set<string>([
   "none",
   "surface",
   "etch",
@@ -339,12 +369,17 @@ const ALLOWED_FEATURE_FILLS = new Set<IsoFeatureFill>([
   "left",
   "right",
 ]);
+const HEX_COLOR_RE = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
+const NAMED_COLOR_RE = /^[a-zA-Z]{3,24}$/;
+const COLOR_FUNC_RE = /^(?:rgb|rgba|hsl|hsla|hwb|lab|lch|oklab|oklch|color|color-mix)\([0-9a-zA-Z.%+\-,/\s()#]+\)$/;
+const UNSAFE_COLOR_TOKENS_RE = /(?:url|var|expression|calc|env|attr|image|javascript)\s*\(/i;
 const ALLOWED_GRID_STYLES = new Set<IsoGridStyle>([
   "lines",
   "cells",
   "filled",
   "dots",
   "slots",
+  "slits",
   "honeycomb",
 ]);
 const ALLOWED_LABEL_SIDES = new Set<IsoLabelSide>(["auto", "start", "end"]);
@@ -642,14 +677,98 @@ function readFeatureFace(value: unknown, field: string): IsoFeatureFace {
     return "top";
   }
   if (typeof value !== "string") {
-    throw new Error(`Field "${field}" must be top, front, right, back, or left.`);
+    throw new Error(`Field "${field}" must be top, bottom, front, right, back, or left.`);
   }
   const normalized = value.trim().toLowerCase();
   const mapped = normalized === "side" ? "right" : normalized;
   if (!ALLOWED_FEATURE_FACES.has(mapped as IsoFeatureFace)) {
-    throw new Error(`Invalid feature face "${value}" in "${field}". Expected: top, front, right, back, or left.`);
+    throw new Error(`Invalid feature face "${value}" in "${field}". Expected: top, bottom, front, right, back, or left.`);
   }
   return mapped as IsoFeatureFace;
+}
+
+function hasBalancedParens(text: string): boolean {
+  let depth = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch === "(") {
+      depth += 1;
+      if (depth > 3) {
+        return false;
+      }
+    } else if (ch === ")") {
+      depth -= 1;
+      if (depth < 0) {
+        return false;
+      }
+    }
+  }
+  return depth === 0;
+}
+
+function readOptionalColor(value: unknown, field: string): string | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  if (typeof value !== "string") {
+    throw new Error(`Field "${field}" must be a CSS color string.`);
+  }
+  const trimmed = value.trim();
+  if (trimmed.length === 0 || trimmed.length > 96) {
+    throw new Error(`Invalid color "${value}" in "${field}".`);
+  }
+  if (UNSAFE_COLOR_TOKENS_RE.test(trimmed)) {
+    throw new Error(`Invalid color "${value}" in "${field}".`);
+  }
+  if (HEX_COLOR_RE.test(trimmed) || NAMED_COLOR_RE.test(trimmed)) {
+    return trimmed;
+  }
+  if (COLOR_FUNC_RE.test(trimmed) && hasBalancedParens(trimmed)) {
+    return trimmed;
+  }
+  throw new Error(
+    `Invalid color "${value}" in "${field}". Expected hex (#RGB/#RRGGBB), CSS color name, or rgb/hsl/oklch/color-mix function.`,
+  );
+}
+
+function readStyle(value: unknown, field: string): IsoStyle {
+  if (value === undefined || value === null) {
+    return "default";
+  }
+  if (typeof value !== "string") {
+    throw new Error(`Field "${field}" must be default or technical.`);
+  }
+  const normalized = value.trim().toLowerCase() as IsoStyle;
+  if (!ALLOWED_STYLES.has(normalized)) {
+    throw new Error(`Invalid style "${value}" in "${field}". Expected: default or technical.`);
+  }
+  return normalized;
+}
+
+function readPalette(
+  rawColors: unknown,
+  rawAccent: unknown,
+): IsoPalette | undefined {
+  const accentFromTop = readOptionalColor(rawAccent, "accent");
+  if (rawColors === undefined || rawColors === null) {
+    return accentFromTop ? { accent: accentFromTop } : undefined;
+  }
+  if (!isRecord(rawColors)) {
+    throw new Error('Field "colors" must be an object.');
+  }
+  const palette: IsoPalette = {
+    surface: readOptionalColor(rawColors.surface, "colors.surface"),
+    ink: readOptionalColor(rawColors.ink, "colors.ink"),
+    accent: readOptionalColor(rawColors.accent, "colors.accent") ?? accentFromTop,
+    top: readOptionalColor(rawColors.top, "colors.top"),
+    left: readOptionalColor(rawColors.left, "colors.left"),
+    right: readOptionalColor(rawColors.right, "colors.right"),
+    edge: readOptionalColor(rawColors.edge, "colors.edge"),
+    etch: readOptionalColor(rawColors.etch, "colors.etch"),
+    muted: readOptionalColor(rawColors.muted, "colors.muted"),
+  };
+  const hasAny = Object.values(palette).some((entry) => entry !== undefined);
+  return hasAny ? palette : undefined;
 }
 
 function readFeatureFill(value: unknown, field: string, fallback: IsoFeatureFill = "none"): IsoFeatureFill {
@@ -657,13 +776,13 @@ function readFeatureFill(value: unknown, field: string, fallback: IsoFeatureFill
     return fallback;
   }
   if (typeof value !== "string") {
-    throw new Error(`Field "${field}" must be none, surface, etch, accent, top, left, or right.`);
+    throw new Error(`Field "${field}" must be none, surface, etch, accent, top, left, right, or a valid CSS color.`);
   }
-  const normalized = value.trim().toLowerCase() as IsoFeatureFill;
-  if (!ALLOWED_FEATURE_FILLS.has(normalized)) {
-    throw new Error(`Invalid fill "${value}" in "${field}". Expected: none, surface, etch, accent, top, left, or right.`);
+  const normalized = value.trim().toLowerCase();
+  if (ALLOWED_FEATURE_FILLS.has(normalized)) {
+    return normalized as IsoFeatureFill;
   }
-  return normalized;
+  return readOptionalColor(value, field) ?? fallback;
 }
 
 function readFeatureRings(value: unknown, field: string): number | readonly number[] {
@@ -708,6 +827,8 @@ function readFeatures(value: unknown, prefix: string): readonly IsoFaceFeature[]
     const face = readFeatureFace(raw.face, `${field}.face`);
     const dashed = readOptionalBoolean(raw.dashed, `${field}.dashed`) ?? false;
     const accent = readOptionalBoolean(raw.accent, `${field}.accent`);
+    const color = readOptionalColor(raw.color, `${field}.color`);
+    const stroke = readOptionalColor(raw.stroke, `${field}.stroke`);
     const state: IsoState = raw.state !== undefined && raw.state !== null
       ? readState(raw.state, `${field}.state`)
       : accent === true
@@ -722,9 +843,12 @@ function readFeatures(value: unknown, prefix: string): readonly IsoFaceFeature[]
         v: readNumber(raw.v ?? raw.y, `${field}.v`, 0),
         w: readPositive(raw.w, `${field}.w`),
         h: readPositive(raw.h ?? raw.d, `${field}.h`),
+        r: raw.r !== undefined ? readNonNegative(raw.r, `${field}.r`) : undefined,
         fill: readFeatureFill(raw.fill, `${field}.fill`, "none"),
         state,
         dashed,
+        color,
+        stroke,
       };
     }
 
@@ -732,6 +856,9 @@ function readFeatures(value: unknown, prefix: string): readonly IsoFaceFeature[]
       const spokes = raw.spokes !== undefined
         ? Math.min(32, Math.max(0, Math.round(readNonNegative(raw.spokes, `${field}.spokes`))))
         : 0;
+      const blades = raw.blades !== undefined
+        ? Math.min(24, Math.max(0, Math.round(readNonNegative(raw.blades, `${field}.blades`))))
+        : undefined;
       const segments = raw.segments !== undefined
         ? Math.min(64, Math.max(8, Math.round(readPositive(raw.segments, `${field}.segments`))))
         : 28;
@@ -743,10 +870,13 @@ function readFeatures(value: unknown, prefix: string): readonly IsoFaceFeature[]
         radius: readPositive(raw.radius ?? raw.r, `${field}.radius`),
         rings: readFeatureRings(raw.rings, `${field}.rings`),
         spokes,
+        blades,
         segments,
         fill: readFeatureFill(raw.fill, `${field}.fill`, "none"),
         state,
         dashed,
+        color,
+        stroke,
       };
     }
 
@@ -754,7 +884,7 @@ function readFeatures(value: unknown, prefix: string): readonly IsoFaceFeature[]
       const styleRaw = (readOptionalString(raw.style, `${field}.style`) ?? "lines").toLowerCase() as IsoGridStyle;
       if (!ALLOWED_GRID_STYLES.has(styleRaw)) {
         throw new Error(
-          `Invalid grid style "${styleRaw}" in "${field}.style". Expected: lines, cells, filled, dots, slots, or honeycomb.`,
+          `Invalid grid style "${styleRaw}" in "${field}.style". Expected: lines, cells, filled, dots, slots, slits, or honeycomb.`,
         );
       }
       const cols = Math.round(readPositive(raw.cols, `${field}.cols`, 4));
@@ -769,6 +899,9 @@ function readFeatures(value: unknown, prefix: string): readonly IsoFaceFeature[]
         const [c, r] = entry.split(",");
         active2D.add(`${c},${r}`);
       }
+      const fill = raw.fill !== undefined && raw.fill !== null
+        ? readFeatureFill(raw.fill, `${field}.fill`, "none")
+        : undefined;
       return {
         kind: "grid",
         face,
@@ -783,6 +916,9 @@ function readFeatures(value: unknown, prefix: string): readonly IsoFaceFeature[]
         active: active2D,
         state,
         dashed,
+        color,
+        fill,
+        stroke,
       };
     }
 
@@ -809,6 +945,8 @@ function readFeatures(value: unknown, prefix: string): readonly IsoFaceFeature[]
         close: raw.close === true,
         state,
         dashed,
+        color,
+        stroke,
       };
     }
 
@@ -1048,6 +1186,7 @@ function readInlineLabel(
     value: readOptionalString(value.value ?? value.subtitle, `${field}.value`),
     side: readLabelSide(value.side, `${field}.side`),
     placement: readLabelPlacement(value.placement, `${field}.placement`, defaultPlacement),
+    color: readOptionalColor(value.color, `${field}.color`),
   };
 }
 
@@ -1089,6 +1228,9 @@ function parseEnclosureChild(raw: unknown, prefix: string): IsoEnclosureChild[] 
   const state = readState(raw.state, `${prefix}.state`);
   const dashed = readOptionalBoolean(raw.dashed, `${prefix}.dashed`);
   const ghost = readOptionalBoolean(raw.ghost, `${prefix}.ghost`);
+  const color = readOptionalColor(raw.color, `${prefix}.color`);
+  const fill = readOptionalColor(raw.fill, `${prefix}.fill`);
+  const stroke = readOptionalColor(raw.stroke, `${prefix}.stroke`);
   const label = readInlineLabel(raw.label, `${prefix}.label`);
   const repeat = readRepeatConfig(raw.repeat, prefix);
 
@@ -1116,6 +1258,9 @@ function parseEnclosureChild(raw: unknown, prefix: string): IsoEnclosureChild[] 
       sink,
       state,
       dashed,
+      color,
+      fill,
+      stroke,
       groove,
       detail: readFaceDetail(raw.detail, prefix),
       features: readFeatures(raw.features, prefix),
@@ -1142,6 +1287,9 @@ function parseEnclosureChild(raw: unknown, prefix: string): IsoEnclosureChild[] 
       state,
       dashed,
       ghost,
+      color,
+      fill,
+      stroke,
       detail: readFaceDetail(raw.detail, prefix),
       features: readFeatures(raw.features, prefix),
       holes: readHoles(raw.holes, prefix),
@@ -1172,6 +1320,9 @@ function parseEnclosureChild(raw: unknown, prefix: string): IsoEnclosureChild[] 
       state,
       dashed,
       ghost,
+      color,
+      fill,
+      stroke,
       ring: raw.ring === true,
       rings,
       spokes,
@@ -1187,6 +1338,9 @@ function parseEnclosureChild(raw: unknown, prefix: string): IsoEnclosureChild[] 
       state,
       dashed,
       ghost,
+      color,
+      fill,
+      stroke,
       holes: readHoles(raw.holes, prefix),
       features: readFeatures(raw.features, prefix),
       label,
@@ -1210,6 +1364,11 @@ function parsePart(raw: unknown, index: number): IsoPart[] {
   const state = readState(raw.state, `${prefix}.state`);
   const dashed = readOptionalBoolean(raw.dashed, `${prefix}.dashed`);
   const ghost = readOptionalBoolean(raw.ghost, `${prefix}.ghost`);
+  const color = readOptionalColor(raw.color, `${prefix}.color`);
+  const stroke = readOptionalColor(raw.stroke, `${prefix}.stroke`);
+  const solidFill = type !== "ring" && type !== "circle"
+    ? readOptionalColor(raw.fill, `${prefix}.fill`)
+    : undefined;
   const label = readInlineLabel(raw.label, `${prefix}.label`);
   const repeat = readRepeatConfig(raw.repeat, prefix);
 
@@ -1229,6 +1388,7 @@ function parsePart(raw: unknown, index: number): IsoPart[] {
       d: readPositive(raw.d, `${prefix}.d`),
       h: readPositive(raw.h, `${prefix}.h`),
       r: raw.r !== undefined ? readNonNegative(raw.r, `${prefix}.r`) : undefined,
+      taper: raw.taper !== undefined ? Math.min(0.45, readNonNegative(raw.taper, `${prefix}.taper`)) : undefined,
       rx,
       ry,
       rz,
@@ -1236,6 +1396,9 @@ function parsePart(raw: unknown, index: number): IsoPart[] {
       state,
       dashed,
       ghost,
+      color,
+      fill: solidFill,
+      stroke,
       detail: readFaceDetail(raw.detail, prefix),
       features: readFeatures(raw.features, prefix),
       holes: readHoles(raw.holes, prefix),
@@ -1266,6 +1429,9 @@ function parsePart(raw: unknown, index: number): IsoPart[] {
       state,
       dashed,
       ghost,
+      color,
+      fill: solidFill,
+      stroke,
       ring: raw.ring === true,
       rings,
       spokes,
@@ -1305,6 +1471,9 @@ function parsePart(raw: unknown, index: number): IsoPart[] {
       state,
       dashed,
       ghost,
+      color,
+      fill: solidFill,
+      stroke,
       detail: readFaceDetail(raw.detail, prefix),
       features: readFeatures(raw.features, prefix),
       items,
@@ -1320,6 +1489,9 @@ function parsePart(raw: unknown, index: number): IsoPart[] {
       state,
       dashed,
       ghost,
+      color,
+      fill: solidFill,
+      stroke,
       holes: readHoles(raw.holes, prefix),
       features: readFeatures(raw.features, prefix),
       label,
@@ -1345,6 +1517,8 @@ function parsePart(raw: unknown, index: number): IsoPart[] {
       fill: readFeatureFill(raw.fill, `${prefix}.fill`, "none"),
       state,
       dashed: dashed === true,
+      color,
+      stroke,
       label,
     };
   } else if (type === "line" || type === "polyline") {
@@ -1361,6 +1535,8 @@ function parsePart(raw: unknown, index: number): IsoPart[] {
       close: raw.close === true,
       state,
       dashed: dashed === true,
+      color,
+      stroke,
       label,
     };
   } else {
@@ -1454,6 +1630,9 @@ function parseLayersShorthand(raw: unknown, root: Record<string, unknown>): IsoB
       state: readState(entry.state, `${prefix}.state`),
       dashed: readOptionalBoolean(entry.dashed, `${prefix}.dashed`),
       ghost: readOptionalBoolean(entry.ghost, `${prefix}.ghost`),
+      color: readOptionalColor(entry.color, `${prefix}.color`),
+      fill: readOptionalColor(entry.fill, `${prefix}.fill`),
+      stroke: readOptionalColor(entry.stroke, `${prefix}.stroke`),
       detail: readFaceDetail(entry.detail, prefix),
       features: readFeatures(entry.features, prefix),
       holes: readHoles(entry.holes, prefix),
@@ -1472,6 +1651,7 @@ function parseCable(raw: unknown, index: number): IsoCable {
   }
   const state = readState(raw.state, `${prefix}.state`);
   const dashed = readOptionalBoolean(raw.dashed, `${prefix}.dashed`);
+  const color = readOptionalColor(raw.color ?? raw.stroke, `${prefix}.color`);
   const from = readOptionalString(raw.from, `${prefix}.from`);
   const to = readOptionalString(raw.to, `${prefix}.to`);
   if (raw.points !== undefined) {
@@ -1482,11 +1662,11 @@ function parseCable(raw: unknown, index: number): IsoCable {
       throw new Error(`Field "${prefix}.points" exceeds maximum of ${MAX_ISO_POLYLINE_POINTS} points.`);
     }
     const points = raw.points.map((pt, ptIdx) => readWorldPoint(pt, `${prefix}.points[${ptIdx}]`));
-    return { points, state, dashed };
+    return { points, state, dashed, color };
   }
   if (from && to) {
     const z = raw.z !== undefined ? readNumber(raw.z, `${prefix}.z`) : undefined;
-    return { from, to, z, state, dashed };
+    return { from, to, z, state, dashed, color };
   }
   throw new Error(`Cable "${prefix}" must specify either "points" or both "from" and "to".`);
 }
@@ -1512,6 +1692,7 @@ function parseLabel(raw: unknown, index: number): IsoLabelSpec {
     value: readOptionalString(raw.value ?? raw.subtitle, `${prefix}.value`),
     side: readLabelSide(raw.side, `${prefix}.side`),
     placement: readLabelPlacement(raw.placement, `${prefix}.placement`, "top"),
+    color: readOptionalColor(raw.color, `${prefix}.color`),
   };
 }
 
@@ -1533,6 +1714,8 @@ export function parseIsoSpec(source: string): IsoSpec {
   }
 
   const title = readOptionalString(parsed.title, "title");
+  const style = readStyle(parsed.style, "style");
+  const colors = readPalette(parsed.colors, parsed.accent);
   let view: IsoViewAngle = 0;
   if (parsed.view !== undefined && parsed.view !== null && parsed.rotate !== undefined && parsed.rotate !== null) {
     const v1 = readView(parsed.view, "view");
@@ -1639,7 +1822,7 @@ export function parseIsoSpec(source: string): IsoSpec {
     throw new Error(`Isometric diagram exceeds maximum of ${MAX_ISO_LABELS} labels.`);
   }
 
-  return { title, view, width, pad, parts, cables, labels };
+  return { title, style, colors, view, width, pad, parts, cables, labels };
 }
 
 function isOrientedBox(box: IsoBoxPart): boolean {
@@ -1926,6 +2109,7 @@ function wrapPartGroup(
   dashed: boolean | undefined,
   ghost: boolean | undefined,
   body: string,
+  colors?: IsoColorStyle,
 ): string {
   const classes: string[] = [];
   if (state !== "normal") {
@@ -1937,10 +2121,25 @@ function wrapPartGroup(
   if (ghost) {
     classes.push("ghost");
   }
-  if (classes.length === 0) {
-    return `<g>${body}</g>`;
+  if (colors?.color) {
+    classes.push("colored");
   }
-  return `<g class="${classes.join(" ")}">${body}</g>`;
+  if (colors?.fill) {
+    classes.push("custom-fill");
+  }
+  const styleDecls: string[] = [];
+  if (colors?.color) {
+    styleDecls.push(`--iso-accent:${colors.color}`);
+  }
+  if (colors?.fill) {
+    styleDecls.push(`--iso-part-fill:${colors.fill}`);
+  }
+  if (colors?.stroke) {
+    styleDecls.push(`--iso-edge:${colors.stroke}`);
+  }
+  const classAttr = classes.length > 0 ? ` class="${classes.join(" ")}"` : "";
+  const styleAttr = styleDecls.length > 0 ? ` style="${styleDecls.join(";")}"` : "";
+  return `<g${classAttr}${styleAttr}>${body}</g>`;
 }
 
 function renderBoxFaceDetail(k: IsoProjection, box: IsoBox, detail: IsoFaceDetail): string {
@@ -2058,6 +2257,7 @@ interface ResolvedLabel {
   readonly value?: string;
   readonly side: IsoLabelSide;
   readonly placement: IsoLabelPlacement;
+  readonly color?: string;
 }
 
 /**
@@ -2113,6 +2313,7 @@ export function renderIsoSvg(inputSpec: IsoSpec, scopeId = "iso"): string {
       value: inline.value,
       side: inline.side ?? "auto",
       placement,
+      color: inline.color,
     });
   };
 
@@ -2151,6 +2352,7 @@ export function renderIsoSvg(inputSpec: IsoSpec, scopeId = "iso"): string {
       value: label.value,
       side: label.side,
       placement: label.placement,
+      color: label.color,
     });
   }
 
@@ -2159,6 +2361,7 @@ export function renderIsoSvg(inputSpec: IsoSpec, scopeId = "iso"): string {
     readonly points: readonly WorldPoint[];
     readonly state: IsoState;
     readonly dashed?: boolean;
+    readonly color?: string;
   }
   const sideLabelRays = resolvedLabels
     .filter((label) => label.placement === "side")
@@ -2396,7 +2599,7 @@ export function renderIsoSvg(inputSpec: IsoSpec, scopeId = "iso"): string {
       const [wx, wy, wz] = worldPts[p];
       fitBoxes.push({ x: wx, y: wy, z: wz, w: 0, d: 0, h: 0 });
     }
-    resolvedCables.push({ points: worldPts, state: cable.state, dashed: cable.dashed });
+    resolvedCables.push({ points: worldPts, state: cable.state, dashed: cable.dashed, color: cable.color });
   }
   for (let i = 0; i < resolvedLabels.length; i += 1) {
     const [ax, ay, az] = resolvedLabels[i].anchor;
@@ -2535,21 +2738,29 @@ export function renderIsoSvg(inputSpec: IsoSpec, scopeId = "iso"): string {
     Math.max(measureTextWidth(label.name), label.value ? measureTextWidth(label.value) : 0) + 8
   );
 
-  let maxSideLabelWidth = 0;
+  let maxRightSideLabelWidth = 0;
+  let maxLeftSideLabelWidth = 0;
   for (let i = 0; i < resolvedLabels.length; i += 1) {
     const label = resolvedLabels[i];
     if (label.placement === "side") {
       const est = estimateLabelWidth(label);
-      if (est > maxSideLabelWidth) {
-        maxSideLabelWidth = est;
+      if (label.side === "end") {
+        if (est > maxLeftSideLabelWidth) {
+          maxLeftSideLabelWidth = est;
+        }
+      } else if (est > maxRightSideLabelWidth) {
+        maxRightSideLabelWidth = est;
       }
     }
   }
 
-  const hasSideLabels = maxSideLabelWidth > 0;
-  const sideMargin = hasSideLabels
-    ? Math.min(MAX_SIDE_LABEL_COLUMN_PX, Math.max(SIDE_LABEL_COLUMN_PX, maxSideLabelWidth + 32))
+  const rightSideMargin = maxRightSideLabelWidth > 0
+    ? Math.min(MAX_SIDE_LABEL_COLUMN_PX, Math.max(SIDE_LABEL_COLUMN_PX, maxRightSideLabelWidth + 32))
     : 0;
+  const leftSideMargin = maxLeftSideLabelWidth > 0
+    ? Math.min(MAX_SIDE_LABEL_COLUMN_PX, Math.max(SIDE_LABEL_COLUMN_PX, maxLeftSideLabelWidth + 32))
+    : 0;
+  const totalSideMargin = leftSideMargin + rightSideMargin;
   let geometryWidth: number;
   if (spec.width === "auto") {
     let sxMin = Infinity;
@@ -2585,23 +2796,26 @@ export function renderIsoSvg(inputSpec: IsoSpec, scopeId = "iso"): string {
     const spanY = Math.max(1, syMax - syMin);
     const heightBudget = Math.max(80, AUTO_ISO_MAX_GEOMETRY_HEIGHT - spec.pad * 2);
     const scale = Math.min(AUTO_ISO_TARGET_SCALE, heightBudget / spanY);
-    const desiredTotalWidth = Math.ceil(spanX * scale + spec.pad * 2) + sideMargin;
+    const desiredTotalWidth = Math.ceil(spanX * scale + spec.pad * 2) + totalSideMargin;
     const clampedTotalWidth = Math.min(
       AUTO_ISO_MAX_WIDTH,
       Math.max(AUTO_ISO_MIN_WIDTH, desiredTotalWidth),
     );
-    geometryWidth = Math.max(MIN_ISO_WIDTH, clampedTotalWidth - sideMargin);
+    geometryWidth = Math.max(MIN_ISO_WIDTH, clampedTotalWidth - totalSideMargin);
   } else {
-    geometryWidth = Math.max(MIN_ISO_WIDTH, spec.width - sideMargin);
+    geometryWidth = Math.max(MIN_ISO_WIDTH, spec.width - totalSideMargin);
   }
 
   const frame = fit(fitBoxes, { width: geometryWidth, pad: spec.pad });
-  const totalWidth = frame.width + sideMargin;
+  const totalWidth = leftSideMargin + frame.width + rightSideMargin;
 
   // Pre-project top labels into wrapped, crossing-free horizontal tiers so upper vertical leaders
   // never slice through lower-tier text and topMargin expands cleanly as needed.
-  const maxTopTextWidthPx = Math.max(60, totalWidth - 20);
-  const baseProjection = createIso({ scale: frame.scale, origin: frame.origin });
+  const maxTopTextWidthPx = Math.max(60, totalWidth - 24);
+  const baseProjection = createIso({
+    scale: frame.scale,
+    origin: [frame.origin[0] + leftSideMargin, frame.origin[1]],
+  });
   interface PlannedTopLabel {
     readonly x: number;
     readonly baseY: number;
@@ -2612,6 +2826,7 @@ export function renderIsoSvg(inputSpec: IsoSpec, scopeId = "iso"): string {
     readonly tx: number;
     readonly left: number;
     readonly right: number;
+    readonly color?: string;
     tier: number;
   }
   interface TopCandidate {
@@ -2650,7 +2865,7 @@ export function renderIsoSvg(inputSpec: IsoSpec, scopeId = "iso"): string {
       label,
       nameLines,
       valueLines,
-      estWidth: Math.min(totalWidth - 8, maxLineWidth + 8),
+      estWidth: Math.min(totalWidth - 12, Math.ceil(maxLineWidth * 1.12) + 14),
     });
   }
   topCandidates.sort((a, b) => a.x - b.x || a.baseY - b.baseY);
@@ -2662,7 +2877,7 @@ export function renderIsoSvg(inputSpec: IsoSpec, scopeId = "iso"): string {
     const tx = side === "end" ? cand.x - 8 : cand.x + 8;
     const left = side === "end" ? tx - cand.estWidth : tx;
     const right = side === "end" ? tx : tx + cand.estWidth;
-    return { side, tx, left, right, inBounds: left >= 4 && right <= totalWidth - 4 };
+    return { side, tx, left, right, inBounds: left >= 6 && right <= totalWidth - 6 };
   };
 
   const allowedSides = (cand: TopCandidate): Array<"start" | "end"> =>
@@ -2787,6 +3002,7 @@ export function renderIsoSvg(inputSpec: IsoSpec, scopeId = "iso"): string {
           tx: opt.tx,
           left: opt.left,
           right: opt.right,
+          color: cand.label.color,
           tier: 0,
         });
         remaining.delete(opt.candIdx);
@@ -2808,16 +3024,30 @@ export function renderIsoSvg(inputSpec: IsoSpec, scopeId = "iso"): string {
           let tx = p.tx;
           let left = p.left;
           let right = p.right;
-          if (left < 4) {
-            resolvedSide = "start";
-            tx = 4;
-            left = 4;
-            right = Math.min(totalWidth - 4, 4 + cand.estWidth);
-          } else if (right > totalWidth - 4) {
-            resolvedSide = "end";
-            tx = totalWidth - 4;
-            right = totalWidth - 4;
-            left = Math.max(4, right - cand.estWidth);
+          if (left < 6) {
+            if (cand.label.side === "end" && p.tx >= 48) {
+              resolvedSide = "end";
+              tx = p.tx;
+              left = 6;
+              right = tx;
+            } else {
+              resolvedSide = "start";
+              tx = 8;
+              left = 8;
+              right = Math.min(totalWidth - 6, 8 + cand.estWidth);
+            }
+          } else if (right > totalWidth - 6) {
+            if (cand.label.side === "start" && p.tx <= totalWidth - 48) {
+              resolvedSide = "start";
+              tx = p.tx;
+              left = tx;
+              right = totalWidth - 6;
+            } else {
+              resolvedSide = "end";
+              tx = totalWidth - 8;
+              right = totalWidth - 8;
+              left = Math.max(6, right - cand.estWidth);
+            }
           }
           let crossings = 0;
           for (const otherIdx of remaining) {
@@ -2847,6 +3077,7 @@ export function renderIsoSvg(inputSpec: IsoSpec, scopeId = "iso"): string {
         tx: bestTx,
         left: bestLeft,
         right: bestRight,
+        color: cand.label.color,
         tier: 0,
       });
       remaining.delete(bestIdx);
@@ -2951,7 +3182,7 @@ export function renderIsoSvg(inputSpec: IsoSpec, scopeId = "iso"): string {
   let totalHeight = frame.height + topMargin;
   const k = createIso({
     scale: frame.scale,
-    origin: [frame.origin[0], frame.origin[1] + topMargin],
+    origin: [frame.origin[0] + leftSideMargin, frame.origin[1] + topMargin],
   });
 
   const defs: string[] = [];
@@ -2974,7 +3205,8 @@ export function renderIsoSvg(inputSpec: IsoSpec, scopeId = "iso"): string {
     if (cable.dashed) {
       cableClasses.push("dashed");
     }
-    cableMarkup.push(`<path class="${cableClasses.join(" ")}" d="${d}"/>`);
+    const cableStyle = cable.color ? ` style="stroke:${cable.color}"` : "";
+    cableMarkup.push(`<path class="${cableClasses.join(" ")}"${cableStyle} d="${d}"/>`);
   }
 
   const renderCylinderSolid = (
@@ -3026,6 +3258,7 @@ export function renderIsoSvg(inputSpec: IsoSpec, scopeId = "iso"): string {
           w: part.w,
           d: part.d,
           h: part.h,
+          r: part.r,
           rx: part.rx,
           ry: part.ry,
           rz: part.rz,
@@ -3040,7 +3273,9 @@ export function renderIsoSvg(inputSpec: IsoSpec, scopeId = "iso"): string {
             part.features,
           )
           : "";
-        bodyMarkup.push(wrapPartGroup(part.state, part.dashed, part.ghost, paintFaces(oriented.faces, featuresMarkup)));
+        bodyMarkup.push(
+          wrapPartGroup(part.state, part.dashed, part.ghost, paintFaces(oriented.faces, featuresMarkup), part),
+        );
         continue;
       }
 
@@ -3064,12 +3299,13 @@ export function renderIsoSvg(inputSpec: IsoSpec, scopeId = "iso"): string {
             part.dashed,
             part.ghost,
             paintFaces(result.faces, `${detail}${featuresMarkup}`, true, holeWallsMarkup),
+            part,
           ),
         );
       } else {
         const faces = k.slab(part);
         bodyMarkup.push(
-          wrapPartGroup(part.state, part.dashed, part.ghost, paintFaces(faces, `${detail}${featuresMarkup}`)),
+          wrapPartGroup(part.state, part.dashed, part.ghost, paintFaces(faces, `${detail}${featuresMarkup}`), part),
         );
       }
       continue;
@@ -3089,7 +3325,7 @@ export function renderIsoSvg(inputSpec: IsoSpec, scopeId = "iso"): string {
         part.rings,
         part.spokes,
       );
-      bodyMarkup.push(wrapPartGroup(part.state, part.dashed, part.ghost, cylinders));
+      bodyMarkup.push(wrapPartGroup(part.state, part.dashed, part.ghost, cylinders, part));
       continue;
     }
 
@@ -3113,11 +3349,12 @@ export function renderIsoSvg(inputSpec: IsoSpec, scopeId = "iso"): string {
             part.dashed,
             part.ghost,
             paintFaces(result.faces, featuresMarkup, true, holeWallsMarkup),
+            part,
           ),
         );
       } else {
         const faces = k.extrude(part.points, part.z, part.h);
-        bodyMarkup.push(wrapPartGroup(part.state, part.dashed, part.ghost, paintFaces(faces, featuresMarkup)));
+        bodyMarkup.push(wrapPartGroup(part.state, part.dashed, part.ghost, paintFaces(faces, featuresMarkup), part));
       }
       continue;
     }
@@ -3134,8 +3371,10 @@ export function renderIsoSvg(inputSpec: IsoSpec, scopeId = "iso"): string {
         part.fill,
         part.state,
         part.dashed,
+        part.color,
+        part.stroke,
       );
-      bodyMarkup.push(wrapPartGroup(part.state, false, false, ringMarkup));
+      bodyMarkup.push(wrapPartGroup(part.state, false, false, ringMarkup, { color: part.color, stroke: part.stroke }));
       continue;
     }
 
@@ -3146,7 +3385,17 @@ export function renderIsoSvg(inputSpec: IsoSpec, scopeId = "iso"): string {
       if (part.dashed) {
         classes.push("dashed");
       }
-      bodyMarkup.push(wrapPartGroup(part.state, false, false, `<path class="${classes.join(" ")}" d="${d}"/>`));
+      const lineStroke = part.stroke ?? part.color;
+      const lineStyle = lineStroke ? ` style="stroke:${lineStroke}"` : "";
+      bodyMarkup.push(
+        wrapPartGroup(
+          part.state,
+          false,
+          false,
+          `<path class="${classes.join(" ")}"${lineStyle} d="${d}"/>`,
+          { color: part.color, stroke: part.stroke },
+        ),
+      );
       continue;
     }
 
@@ -3211,6 +3460,7 @@ export function renderIsoSvg(inputSpec: IsoSpec, scopeId = "iso"): string {
               child.dashed,
               child.ghost,
               paintFaces(result.faces, `${childDetail}${childFeatures}`, true, holeWallsMarkup),
+              child,
             ),
           );
         } else {
@@ -3220,6 +3470,7 @@ export function renderIsoSvg(inputSpec: IsoSpec, scopeId = "iso"): string {
               child.dashed,
               child.ghost,
               paintFaces(k.slab(absBox), `${childDetail}${childFeatures}`),
+              child,
             ),
           );
         }
@@ -3240,7 +3491,7 @@ export function renderIsoSvg(inputSpec: IsoSpec, scopeId = "iso"): string {
           child.rings,
           child.spokes,
         );
-        childMarkup.push(wrapPartGroup(child.state, child.dashed, child.ghost, cylinders));
+        childMarkup.push(wrapPartGroup(child.state, child.dashed, child.ghost, cylinders, child));
         continue;
       }
 
@@ -3267,12 +3518,13 @@ export function renderIsoSvg(inputSpec: IsoSpec, scopeId = "iso"): string {
               child.dashed,
               child.ghost,
               paintFaces(result.faces, childFeatures, true, holeWallsMarkup),
+              child,
             ),
           );
         } else {
           const faces = k.extrude(worldPts, worldZ, child.h);
           childMarkup.push(
-            wrapPartGroup(child.state, child.dashed, child.ghost, paintFaces(faces, childFeatures)),
+            wrapPartGroup(child.state, child.dashed, child.ghost, paintFaces(faces, childFeatures), child),
           );
         }
         continue;
@@ -3312,6 +3564,7 @@ export function renderIsoSvg(inputSpec: IsoSpec, scopeId = "iso"): string {
           child.dashed,
           false,
           `<g clip-path="url(#${bayClipId})"><g${transform}>${sides}${groove}${childDetail}${childFeatures}</g></g><path class="edges" d="${rising.base}"/>`,
+          child,
         ),
       );
     }
@@ -3321,18 +3574,20 @@ export function renderIsoSvg(inputSpec: IsoSpec, scopeId = "iso"): string {
     // Cavity walls clip strictly to the closed rim; children clip to the open-top clip so rising
     // blades emerge freely above the back rim while front enclosure walls still occlude their bases.
     const enclosureBody = `${paintFaces(box.outer, `${outerDetail}${outerFeatures}`)}<g clip-path="url(#${cavityId})"><path class="right" d="${box.innerRight}"/><path class="left" d="${box.innerLeft}"/><path class="left" d="${box.floor}"/><path class="edges" d="${box.innerEdges}"/></g><path class="rim" d="${box.rimBack}"/><g clip-path="url(#${openId})">${childMarkup.join("")}</g><path class="rim" d="${box.rimFront}"/>`;
-    bodyMarkup.push(wrapPartGroup(part.state, part.dashed, part.ghost, enclosureBody));
+    bodyMarkup.push(wrapPartGroup(part.state, part.dashed, part.ghost, enclosureBody, part));
   }
 
-  // 3. Leader labels (multi-tier top rows and vertically separated right side column).
+  // 3. Leader labels (multi-tier top rows and vertically separated left/right side columns).
   const labelMarkup: string[] = [];
-  const sideLeaderX = frame.width + 14;
+  const rightLeaderX = leftSideMargin + frame.width + 14;
+  const leftLeaderX = leftSideMargin - 14;
   interface ProjectedSideLabel {
     readonly x: number;
     readonly y: number;
     readonly label: ResolvedLabel;
   }
-  const sideLabels: ProjectedSideLabel[] = [];
+  const rightSideLabels: ProjectedSideLabel[] = [];
+  const leftSideLabels: ProjectedSideLabel[] = [];
 
   for (let i = 0; i < resolvedLabels.length; i += 1) {
     const label = resolvedLabels[i];
@@ -3340,112 +3595,165 @@ export function renderIsoSvg(inputSpec: IsoSpec, scopeId = "iso"): string {
       continue;
     }
     const [rawX, rawY] = k.iso(label.anchor[0], label.anchor[1], label.anchor[2]);
-    sideLabels.push({
+    const entry = {
       x: Math.round(rawX * 100) / 100,
       y: Math.round(rawY * 100) / 100,
       label,
-    });
-  }
-
-  sideLabels.sort((a, b) => a.y - b.y || a.x - b.x);
-  const sideTextAreaWidth = Math.max(60, sideMargin - 28);
-  let prevSideBottom = 4;
-  for (let i = 0; i < sideLabels.length; i += 1) {
-    const item = sideLabels[i];
-    const nameLines = wrapLabelLines(item.label.name, sideTextAreaWidth);
-    const valueLines = item.label.value ? wrapLabelLines(item.label.value, sideTextAreaWidth) : [];
-    const totalLines = nameLines.length + valueLines.length;
-    const blockHeight = totalLines * 15;
-    const halfAbove = Math.max(10, Math.ceil(blockHeight * 0.5));
-    const halfBelow = Math.max(10, blockHeight - halfAbove + 4);
-    const labelY = Math.round(Math.max(item.y, prevSideBottom + halfAbove) * 100) / 100;
-    prevSideBottom = labelY + halfBelow + 4;
-    if (prevSideBottom + 4 > totalHeight) {
-      totalHeight = Math.ceil(prevSideBottom + 4);
-    }
-
-    const tx = sideLeaderX + 8;
-    const firstLineY = Math.round((labelY - halfAbove + 12) * 100) / 100;
-    const leaderMarkup = Math.abs(labelY - item.y) < 0.5
-      ? `<line class="leader" x1="${item.x}" y1="${item.y}" x2="${sideLeaderX}" y2="${item.y}"/>`
-      : `<path class="leader" fill="none" d="M${item.x} ${item.y}L${sideLeaderX - 8} ${item.y}L${sideLeaderX - 8} ${labelY}L${sideLeaderX} ${labelY}"/>`;
-
-    const renderClampedText = (
-      cls: "name" | "value",
-      x: number,
-      y: number,
-      anchor: "start" | "end",
-      text: string,
-      maxWidth: number,
-    ): string => {
-      // Only emit textLength when one intact grapheme (e.g. a long unsupported ZWJ sequence)
-      // exceeds the line budget, keeping Unicode intact without overflowing the SVG viewport.
-      const clampAttr = measureTextWidth(text) > maxWidth
-        ? ` textLength="${Math.floor(maxWidth)}" lengthAdjust="spacingAndGlyphs"`
-        : "";
-      return `<text class="${cls}" x="${x}" y="${y}" text-anchor="${anchor}"${clampAttr}>${escapeXml(text)}</text>`;
     };
-
-    let textMarkup = "";
-    let lineIndex = 0;
-    for (let j = 0; j < nameLines.length; j += 1) {
-      const ly = Math.round((firstLineY + lineIndex * 15) * 100) / 100;
-      textMarkup += renderClampedText("name", tx, ly, "start", nameLines[j], sideTextAreaWidth);
-      lineIndex += 1;
+    if (label.side === "end") {
+      leftSideLabels.push(entry);
+    } else {
+      rightSideLabels.push(entry);
     }
-    for (let j = 0; j < valueLines.length; j += 1) {
-      const ly = Math.round((firstLineY + lineIndex * 15) * 100) / 100;
-      textMarkup += renderClampedText("value", tx, ly, "start", valueLines[j], sideTextAreaWidth);
-      lineIndex += 1;
-    }
-
-    labelMarkup.push(
-      leaderMarkup
-      + `<circle class="anchor" cx="${item.x}" cy="${item.y}" r="2.5"/>`
-      + textMarkup,
-    );
   }
+
+  const renderClampedText = (
+    cls: "name" | "value",
+    x: number,
+    y: number,
+    anchor: "start" | "end",
+    text: string,
+    maxWidth: number,
+  ): string => {
+    const clampAttr = measureTextWidth(text) > maxWidth
+      ? ` textLength="${Math.floor(maxWidth)}" lengthAdjust="spacingAndGlyphs"`
+      : "";
+    return `<text class="${cls}" x="${x}" y="${y}" text-anchor="${anchor}"${clampAttr}>${escapeXml(text)}</text>`;
+  };
+
+  const renderSideColumn = (
+    items: ProjectedSideLabel[],
+    isLeft: boolean,
+    columnMargin: number,
+  ): void => {
+    items.sort((a, b) => a.y - b.y || a.x - b.x);
+    const sideTextAreaWidth = Math.max(60, columnMargin - 28);
+    const leaderX = isLeft ? leftLeaderX : rightLeaderX;
+    const tx = isLeft ? leaderX - 8 : leaderX + 8;
+    const elbowX = isLeft ? leaderX + 8 : leaderX - 8;
+    const textAnchor: "start" | "end" = isLeft ? "end" : "start";
+    let prevSideBottom = 4;
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i];
+      const nameLines = wrapLabelLines(item.label.name, sideTextAreaWidth);
+      const valueLines = item.label.value ? wrapLabelLines(item.label.value, sideTextAreaWidth) : [];
+      const totalLines = nameLines.length + valueLines.length;
+      const blockHeight = totalLines * 15;
+      const halfAbove = Math.max(10, Math.ceil(blockHeight * 0.5));
+      const halfBelow = Math.max(10, blockHeight - halfAbove + 4);
+      const labelY = Math.round(Math.max(item.y, prevSideBottom + halfAbove) * 100) / 100;
+      prevSideBottom = labelY + halfBelow + 4;
+      if (prevSideBottom + 4 > totalHeight) {
+        totalHeight = Math.ceil(prevSideBottom + 4);
+      }
+
+      const firstLineY = Math.round((labelY - halfAbove + 12) * 100) / 100;
+      const leaderMarkup = Math.abs(labelY - item.y) < 0.5
+        ? `<line class="leader" x1="${item.x}" y1="${item.y}" x2="${leaderX}" y2="${item.y}"/>`
+        : `<path class="leader" fill="none" d="M${item.x} ${item.y}L${elbowX} ${item.y}L${elbowX} ${labelY}L${leaderX} ${labelY}"/>`;
+
+      let textMarkup = "";
+      let lineIndex = 0;
+      for (let j = 0; j < nameLines.length; j += 1) {
+        const ly = Math.round((firstLineY + lineIndex * 15) * 100) / 100;
+        textMarkup += renderClampedText("name", tx, ly, textAnchor, nameLines[j], sideTextAreaWidth);
+        lineIndex += 1;
+      }
+      for (let j = 0; j < valueLines.length; j += 1) {
+        const ly = Math.round((firstLineY + lineIndex * 15) * 100) / 100;
+        textMarkup += renderClampedText("value", tx, ly, textAnchor, valueLines[j], sideTextAreaWidth);
+        lineIndex += 1;
+      }
+
+      const sideBody = leaderMarkup
+        + `<circle class="anchor" cx="${item.x}" cy="${item.y}" r="2.5"/>`
+        + textMarkup;
+      labelMarkup.push(
+        item.label.color
+          ? `<g style="--iso-edge:${item.label.color};--iso-ink:${item.label.color};--muted:${item.label.color}">${sideBody}</g>`
+          : sideBody,
+      );
+    }
+  };
+
+  renderSideColumn(leftSideLabels, true, leftSideMargin);
+  renderSideColumn(rightSideLabels, false, rightSideMargin);
 
   for (let i = 0; i < plannedTopLabels.length; i += 1) {
     const item = plannedTopLabels[i];
     const y = Math.round((item.baseY + topMargin) * 100) / 100;
     const tierTopY = tierTopOffsets[item.tier];
-    // Run the vertical leader up beside the label's first line unless an edge clamp forced text over item.x.
-    const leaderEndY = stemCrossesSpan(item.x, item.left, item.right)
-      ? tierTopY + tierHeights[item.tier] - 4
-      : tierTopY + 6;
+    // In technical style (matching Smintfy's isometric-technical-drawing), stop the vertical leader
+    // 5px below the label's bottom text baseline (e.g. y = 34 under a 2-line label at y = 14, 29).
+    // In default multi-tier style, run it up beside the label's first line unless an edge clamp forced text over item.x.
+    const lineCount = item.nameLines.length + item.valueLines.length;
+    const lastBaselineY = tierTopY + 14 + Math.max(0, lineCount - 1) * 15;
+    const leaderEndY = spec.style === "technical"
+      ? lastBaselineY + 5
+      : stemCrossesSpan(item.x, item.left, item.right)
+        ? tierTopY + tierHeights[item.tier] - 4
+        : tierTopY + 6;
     const topMaxWidth = item.resolvedSide === "end"
-      ? Math.max(24, item.tx - 4)
-      : Math.max(24, totalWidth - 4 - item.tx);
+      ? Math.max(24, item.tx - 6)
+      : Math.max(24, totalWidth - 6 - item.tx);
     let textMarkup = "";
     let lineIndex = 0;
     for (let j = 0; j < item.nameLines.length; j += 1) {
       const ly = tierTopY + 14 + lineIndex * 15;
-      const clampAttr = measureTextWidth(item.nameLines[j]) > topMaxWidth
-        ? ` textLength="${Math.floor(topMaxWidth)}" lengthAdjust="spacingAndGlyphs"`
-        : "";
-      textMarkup += `<text class="name" x="${item.tx}" y="${ly}" text-anchor="${item.resolvedSide}"${clampAttr}>${escapeXml(item.nameLines[j])}</text>`;
+      textMarkup += renderClampedText("name", item.tx, ly, item.resolvedSide, item.nameLines[j], topMaxWidth);
       lineIndex += 1;
     }
     for (let j = 0; j < item.valueLines.length; j += 1) {
       const ly = tierTopY + 14 + lineIndex * 15;
-      const clampAttr = measureTextWidth(item.valueLines[j]) > topMaxWidth
-        ? ` textLength="${Math.floor(topMaxWidth)}" lengthAdjust="spacingAndGlyphs"`
-        : "";
-      textMarkup += `<text class="value" x="${item.tx}" y="${ly}" text-anchor="${item.resolvedSide}"${clampAttr}>${escapeXml(item.valueLines[j])}</text>`;
+      textMarkup += renderClampedText("value", item.tx, ly, item.resolvedSide, item.valueLines[j], topMaxWidth);
       lineIndex += 1;
     }
-    labelMarkup.push(
-      `<line class="leader" x1="${item.x}" y1="${y}" x2="${item.x}" y2="${leaderEndY}"/>`
+    const topBody = `<line class="leader" x1="${item.x}" y1="${y}" x2="${item.x}" y2="${leaderEndY}"/>`
       + `<circle class="anchor" cx="${item.x}" cy="${y}" r="2.5"/>`
-      + textMarkup,
+      + textMarkup;
+    labelMarkup.push(
+      item.color
+        ? `<g style="--iso-edge:${item.color};--iso-ink:${item.color};--muted:${item.color}">${topBody}</g>`
+        : topBody,
     );
   }
 
   const defsMarkup = defs.length > 0 ? `<defs>${defs.join("")}</defs>` : "";
   const ariaLabel = escapeXml(spec.title ?? "Isometric technical diagram");
+  const svgClass = spec.style === "technical" ? "iso iso--technical" : "iso";
+  const svgStyleDecls: string[] = [];
+  if (spec.colors) {
+    if (spec.colors.surface) {
+      svgStyleDecls.push(`--iso-surface:${spec.colors.surface}`);
+    }
+    if (spec.colors.ink) {
+      svgStyleDecls.push(`--iso-ink:${spec.colors.ink}`);
+    }
+    if (spec.colors.accent) {
+      svgStyleDecls.push(`--iso-accent:${spec.colors.accent}`);
+    }
+    if (spec.colors.top) {
+      svgStyleDecls.push(`--iso-top:${spec.colors.top}`);
+    }
+    if (spec.colors.left) {
+      svgStyleDecls.push(`--iso-left:${spec.colors.left}`);
+    }
+    if (spec.colors.right) {
+      svgStyleDecls.push(`--iso-right:${spec.colors.right}`);
+    }
+    if (spec.colors.edge) {
+      svgStyleDecls.push(`--iso-edge:${spec.colors.edge}`);
+    }
+    if (spec.colors.etch) {
+      svgStyleDecls.push(`--iso-etch:${spec.colors.etch}`);
+    }
+    if (spec.colors.muted) {
+      svgStyleDecls.push(`--muted:${spec.colors.muted}`);
+    }
+  }
+  const svgStyleAttr = svgStyleDecls.length > 0 ? ` style="${svgStyleDecls.join(";")}"` : "";
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" class="iso" viewBox="0 0 ${totalWidth} ${totalHeight}" width="${totalWidth}" height="${totalHeight}" role="img" aria-label="${ariaLabel}">${defsMarkup}${cableMarkup.join("")}${bodyMarkup.join("")}${labelMarkup.join("")}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" class="${svgClass}"${svgStyleAttr} viewBox="0 0 ${totalWidth} ${totalHeight}" width="${totalWidth}" height="${totalHeight}" role="img" aria-label="${ariaLabel}">${defsMarkup}${cableMarkup.join("")}${bodyMarkup.join("")}${labelMarkup.join("")}</svg>`;
 }
 
 /**

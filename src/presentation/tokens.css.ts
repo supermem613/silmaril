@@ -880,11 +880,28 @@ export const engineeringTokensCss = `
   }
 
   svg.iso .on,
-  svg.iso .partial {
+  svg.iso .partial,
+  svg.iso .colored {
     --iso-top: color-mix(in oklab, var(--iso-surface), var(--iso-accent) 24%);
     --iso-left: color-mix(in oklab, var(--iso-surface), var(--iso-accent) 14%);
     --iso-right: color-mix(in oklab, var(--iso-surface), var(--iso-accent) 7%);
     --iso-edge: var(--iso-accent);
+  }
+
+  svg.iso .custom-fill {
+    --iso-top: var(--iso-part-fill);
+    --iso-left: color-mix(in oklab, var(--iso-part-fill), #000000 8%);
+    --iso-right: color-mix(in oklab, var(--iso-part-fill), #000000 18%);
+  }
+
+  svg.iso.iso--technical {
+    --iso-accent: #f05a4f;
+    --iso-top: color-mix(in oklab, var(--iso-surface), #ffffff 10%);
+    --iso-left: color-mix(in oklab, var(--iso-surface), #ffffff 3%);
+    --iso-right: color-mix(in oklab, var(--iso-surface), #000000 18%);
+    --iso-edge: color-mix(in oklab, var(--iso-surface), var(--iso-ink) 52%);
+    --iso-etch: color-mix(in oklab, var(--iso-surface), var(--iso-ink) 28%);
+    stroke-width: 1.05;
   }
 
   html[data-theme="light"] svg.iso,
@@ -900,16 +917,54 @@ export const engineeringTokensCss = `
     --iso-etch: color-mix(in oklab, var(--iso-surface), var(--iso-ink) 18%);
   }
 
+  html[data-theme="light"] svg.iso.iso--technical,
+  body.engineering-theme[data-theme="light"] svg.iso.iso--technical,
+  .engineering-card[data-theme="light"] svg.iso.iso--technical {
+    --iso-surface: #ffffff;
+    --iso-ink: #171717;
+    --iso-accent: #c51e17;
+    --iso-top: var(--iso-surface);
+    --iso-left: color-mix(in oklab, var(--iso-surface), var(--iso-ink) 3%);
+    --iso-right: color-mix(in oklab, var(--iso-surface), var(--iso-ink) 7%);
+    --iso-edge: color-mix(in oklab, var(--iso-surface), var(--iso-ink) 32%);
+    --iso-etch: color-mix(in oklab, var(--iso-surface), var(--iso-ink) 16%);
+    --muted: color-mix(in oklab, var(--iso-surface), var(--iso-ink) 55%);
+    stroke-width: 1;
+  }
+
+  html[data-theme="light"] svg.iso.iso--technical .accent-stroke,
+  body.engineering-theme[data-theme="light"] svg.iso.iso--technical .accent-stroke,
+  .engineering-card[data-theme="light"] svg.iso.iso--technical .accent-stroke,
+  html[data-theme="light"] svg.iso.iso--technical .leader,
+  body.engineering-theme[data-theme="light"] svg.iso.iso--technical .leader,
+  .engineering-card[data-theme="light"] svg.iso.iso--technical .leader {
+    stroke-width: 1;
+  }
+
   html[data-theme="light"] svg.iso .on,
   html[data-theme="light"] svg.iso .partial,
+  html[data-theme="light"] svg.iso .colored,
   body.engineering-theme[data-theme="light"] svg.iso .on,
   body.engineering-theme[data-theme="light"] svg.iso .partial,
+  body.engineering-theme[data-theme="light"] svg.iso .colored,
   .engineering-card[data-theme="light"] svg.iso .on,
-  .engineering-card[data-theme="light"] svg.iso .partial {
+  .engineering-card[data-theme="light"] svg.iso .partial,
+  .engineering-card[data-theme="light"] svg.iso .colored {
     --iso-top: color-mix(in oklab, var(--iso-surface), var(--iso-accent) 8%);
     --iso-left: color-mix(in oklab, var(--iso-surface), var(--iso-accent) 16%);
     --iso-right: color-mix(in oklab, var(--iso-surface), var(--iso-accent) 26%);
     --iso-edge: var(--iso-accent);
+  }
+
+  html[data-theme="light"] svg.iso .custom-fill,
+  html[data-theme="light"] svg.iso.iso--technical .custom-fill,
+  body.engineering-theme[data-theme="light"] svg.iso .custom-fill,
+  body.engineering-theme[data-theme="light"] svg.iso.iso--technical .custom-fill,
+  .engineering-card[data-theme="light"] svg.iso .custom-fill,
+  .engineering-card[data-theme="light"] svg.iso.iso--technical .custom-fill {
+    --iso-top: var(--iso-part-fill);
+    --iso-left: color-mix(in oklab, var(--iso-part-fill), #000000 8%);
+    --iso-right: color-mix(in oklab, var(--iso-part-fill), #000000 18%);
   }
 
   svg.iso .partial .top { stroke-dasharray: 2.5 2.5; }
@@ -943,6 +998,7 @@ export const engineeringTokensCss = `
   svg.iso .leader { stroke: var(--iso-edge); stroke-width: 0.9; }
   svg.iso .anchor { fill: var(--iso-surface); stroke: var(--iso-edge); }
   svg.iso .name { fill: var(--muted); font-weight: 600; }
+  svg.iso.iso--technical .name { font-weight: 400; }
   svg.iso .value { fill: var(--iso-ink); font-variant-numeric: tabular-nums; }
 
   .engineering-card .silmaril-inline-svg {

@@ -417,15 +417,18 @@ Silmaril includes a built-in, zero-runtime-dependency isometric drawing engine i
 
 - **Top-level options**:
   - `title`: optional accessible label and `<figcaption>` beneath the diagram.
+  - `style`: optional visual preset — `"default"` (follows Silmaril's theme accent) or `"technical"` (crisp CAD-style neutral shading with red accent `#e03e2d` / `#f05a4f`).
+  - `accent`: optional CSS color override for the diagram accent (shorthand for `colors.accent`).
+  - `colors`: optional diagram-wide palette map (`surface`, `ink`, `accent`, `top`, `left`, `right`, `edge`, `etch`, `muted`) accepting any valid CSS color (`#hex`, named colors, `rgb()`, `hsl()`, `oklch()`, `color-mix()`, etc.).
   - `view` (alias `rotate`): camera corner angle around the Z axis — `"front-right"` / `"se"` / `0` (default), `"front-left"` / `"sw"` / `90`, `"back-left"` / `"nw"` / `180`, or `"back-right"` / `"ne"` / `270` (`-90`). Rotates all parts, cables, anchors, and 4-sided face details cleanly before projection and depth sorting.
   - `width`: SVG pixel width (`120`–`1600`) or `"auto"` (default `"auto"`, sizes proportionally to the projected scene and side-label column up to the slide card width).
   - `pad`: outer margin in pixels (`0`–`120`, default `16`).
   - `parts`: list of 3D solids and linework (`box`, `cylinder`, `enclosure`, `extrude`, `ring`, `line`) depth-sorted automatically via topological painter's order (up to 512 rendered solids after `repeat:` and `stack:` expansion).
   - `layers`: shorthand for an exploded vertical stack of equal-footprint slabs ordered from **bottom (`z = 0`) to top**, with automatic right-side leader callouts (`w`, `d`, `h`, `gap`, `r`) plus per-layer `detail`, `features`, `holes`, `dashed`, and `ghost`.
   - `cables`: ground-plane routing paths painted beneath solids using either `{ from, to, state, dashed }` (auto-routed orthogonal connector avoiding intermediate solids, collinear overlap, and horizontal side leaders) or explicit `{ points: [[x, y, z?], ...], state, dashed }`.
-  - `labels`: standalone callouts (`name`, `value`, `target` or `[x, y, z]`, `placement: top | side`, `side: auto | start | end`). Any part can also declare an inline `label: { name, value }`.
+  - `labels`: standalone callouts (`name`, `value`, `target` or `[x, y, z]`, `placement: top | side`, `side: auto | start | end`). Side callouts place text in the right gutter by default (`side: start`), or in a balanced left gutter when `side: end` is specified. Any part can also declare an inline `label: { name, value }`.
 - **Primitives** (`parts[].type`, default `box`):
-  - `box` (alias `slab`): solid prism (`x, y, z, w, d, h`, optional corner radius `r`, optional 3D tilt `rx, ry, rz` in degrees around `pivot: [px, py, pz]`, optional 4-sided `detail`, `features`, `holes`).
+  - `box` (alias `slab`): solid prism (`x, y, z, w, d, h`, optional corner radius `r`, optional frustum `taper` in `(0, 0.48]` for sculpted keycaps/enclosures, optional 3D tilt `rx, ry, rz` in degrees around `pivot: [px, py, pz]` with full `r` corner rounding support, optional 4-sided `detail`, `features`, `holes`).
   - `cylinder` (aliases `disk`, `database`): circular solid (`x, y, z, radius, h`, optional `axis: "x" | "y" | "z"`, `stack`, `gap`, `ring: true`, `rings: <count>`, `spokes: <count>`).
   - `enclosure` (aliases `openBox`, `tray`): hollow box with clipped interior (`x, y, z, w, d, h, wall, floor`, optional outer `detail` / `features`, plus local-coordinate `children` of type `rising`, `box`, `cylinder`, or `extrude`; `rising` children support `sink` from `0` to `1` and opt-in `groove: true`).
   - `extrude` (alias `polygon`): arbitrary ground footprint (`points: [[x, y], ...], z, h`, optional `holes` and top-face `features`).
@@ -433,10 +436,10 @@ Silmaril includes a built-in, zero-runtime-dependency isometric drawing engine i
   - `line` (alias `polyline`): standalone 3D polyline (`points: [[x, y, z], ...]`, optional `close: true`, `dashed: true`, `state: on`).
 - **Face details, features, holes, and arrays**:
   - `detail`: quick hardware accents on any of the 4 vertical faces (`vents`, `panel`: `front | side | right | back | left | both | all` or face array; `light`: `on | off | { side, state }`). Faces hidden from the active `view:` are automatically culled.
-  - `features`: rich normalized `(u, v) ∈ [0..1]²` markings projected onto any box/enclosure/extrude face (`face: top | front | right | back | left`):
-    - `rect` (`u, v, w, h, fill: none|surface|etch|accent|top|left|right, state, dashed`)
-    - `ring` (`u, v, radius, rings: <count or radii[]>, spokes, segments, fill, state, dashed`)
-    - `grid` (`u, v, w, h, cols, rows, gap, style: lines|cells|filled|dots|slots|honeycomb, active, state, dashed`)
+  - `features`: rich normalized `(u, v) ∈ [0..1]²` markings projected onto any box/enclosure/extrude face (`face: top | bottom | front | right | back | left`; `bottom` is visible on tilted/hinged boxes):
+    - `rect` (`u, v, w, h, r?, fill: none|surface|etch|accent|top|left|right|<css-color>, state, dashed`)
+    - `ring` (`u, v, radius, rings: <count or radii[]>, spokes, blades: <2..24 swept shaded fan blades>, segments, fill, state, dashed`; `radius` and `rings[]` are in world units so circles stay circular on rectangular faces)
+    - `grid` (`u, v, w, h, cols, rows, gap, style: lines|cells|filled|dots|slots|slits|honeycomb, active, state, dashed`; `slits` emits hairline single-stroke cooling vents)
     - `polyline` (`points: [[u, v], ...], close, state, dashed`) — ideal for CRT/oscilloscope waveforms and tilted screen UIs.
   - `holes`: true `evenodd` cutouts punched through the top face of any `box`, `extrude`, or `layers[]` item with clipped inner far walls (`type: circle` with `x, y, radius`; `type: rect` with `x, y, w, d, r?`; or `type: polygon` with `points`). Box holes use local `[0..w] × [0..d]` coordinates; extrude holes share `points` coordinates.
   - `repeat`: clone any part or enclosure child across a grid (`cols, rows, layers, dx, dy, dz`, optional `active: [[col, row], ...]` to set `state: on`, optional `skip: [[col, row], ...]`).
@@ -447,6 +450,7 @@ Silmaril includes a built-in, zero-runtime-dependency isometric drawing engine i
   - `off`: muted outline for standby or offline components.
   - `dashed: true`: dashed strokes on any solid, feature, ring, line, or cable for motion envelopes and hidden references.
   - `ghost: true`: low-opacity translucent solid for expansion slots, enclosures, or architectural reference volumes.
+  - **Per-element colors** (opt-in, any valid CSS color): `color` (3D tinted highlight + edge color on solids/children, stroke on lines/cables/features, full tint on labels), `fill` (explicit base face fill with automatic 3-face shading on solids, or direct fill on `rect`/`ring`/`grid` features and standalone `ring` parts), and `stroke` (explicit outline/wire color on any solid, child, feature, ring, or line).
 - **Hand-authored isometric SVGs**: If you embed a raw ```` ```svg ```` block with `<svg class="iso" ...>`, Silmaril's shared dark and light `.iso` CSS role rules (`.top`, `.left`, `.right`, `.edges`, `.rim`, `.cable`, `.etch`, `.etch-strong`, `.accent-stroke`, `.dashed`, `.ghost`, `.fill-accent`, `.fill-etch`, `.fill-surface`, `.on`, `.partial`, `.off`, `.leader`, `.anchor`, `.name`, `.value`) style it automatically even though inline `<style>` tags are stripped for security.
 
 See [docs/examples/ISOMETRIC.md](examples/ISOMETRIC.md) for 15 showcase diagrams and a quick-reference slide covering camera viewpoints, GPU cooling features, cutaway hard drives, punched PCBs, tilted laptop displays, oscilloscopes, quadcopter rotor envelopes, and repeated hardware arrays.

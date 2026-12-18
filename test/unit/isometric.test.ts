@@ -1602,3 +1602,308 @@ parts:
     /exceeds maximum of 512 rendered solids/,
   );
 });
+
+test("orientedBox exposes face: bottom features with top-to-bottom v orientation when hinged open", () => {
+  const proj = createIso({ scale: 1, origin: [200, 200] });
+  const lid = proj.orientedBox({
+    x: 0,
+    y: 5,
+    z: 9,
+    w: 176,
+    d: 112,
+    h: 6,
+    rx: 106,
+    pivot: [0, 5, 9],
+  });
+  assert.ok(lid.visibleFaces.has("bottom"), "hinged rx: 106 lid exposes its bottom face");
+  assert.ok(!lid.visibleFaces.has("top"), "hinged rx: 106 lid hides its outer top shell");
+  const topEdge = lid.mapFace("bottom", 0.5, 0);
+  const hingeEdge = lid.mapFace("bottom", 0.5, 1);
+  assert.ok(
+    topEdge[2] > hingeEdge[2] + 90,
+    `expected v=0 to map to the raised top edge (z=${topEdge[2]}) above v=1 hinge (z=${hingeEdge[2]})`,
+  );
+
+  const spec = `
+title: Hinged laptop lid with bottom-face screen
+width: auto
+parts:
+  - id: lid
+    x: 0
+    y: 5
+    z: 9
+    w: 176
+    d: 112
+    h: 6
+    rx: 106
+    pivot: [0, 5, 9]
+    features:
+      - face: bottom
+        type: rect
+        u: 0.05
+        v: 0.07
+        w: 0.9
+        h: 0.86
+      - face: bottom
+        type: polyline
+        state: on
+        points: [[0.2, 0.2], [0.8, 0.2]]
+`;
+  const html = renderIsoBlock(spec, "hinged-bottom-face");
+  assert.doesNotMatch(html, /silmaril-iso-error/, "face: bottom must parse without error");
+  assert.match(html, /class="accent-stroke"/, "visible bottom-face polyline must render accent stroke");
+  assert.doesNotMatch(html, /NaN|Infinity/);
+});
+
+test("opt-in style: technical and universal arbitrary CSS colors work across every iso element", () => {
+  const spec = parseIsoSpec(`
+title: Technical style with arbitrary colors
+style: technical
+accent: "#e03e2d"
+colors:
+  surface: "#fafafa"
+  edge: rgb(42, 46, 52)
+  etch: hsl(210 10% 60%)
+width: 640
+parts:
+  - id: base
+    type: box
+    x: 0
+    y: 0
+    z: 0
+    w: 80
+    d: 60
+    h: 16
+    color: oklch(62% 0.22 28)
+    stroke: "#222222"
+    features:
+      - face: top
+        type: rect
+        u: 0.1
+        v: 0.1
+        w: 0.35
+        h: 0.35
+        fill: "#ff6600"
+        stroke: navy
+      - face: top
+        type: grid
+        u: 0.55
+        v: 0.1
+        w: 0.35
+        h: 0.35
+        cols: 2
+        rows: 2
+        style: filled
+        color: coral
+      - face: top
+        type: polyline
+        points: [[0.1, 0.7], [0.9, 0.7]]
+        stroke: "rgb(10, 130, 80)"
+    label:
+      name: Base
+      value: Custom
+      color: crimson
+  - id: tray
+    type: enclosure
+    x: 96
+    y: 0
+    z: 0
+    w: 60
+    d: 50
+    h: 20
+    wall: 4
+    floor: 4
+    fill: "#e8eef5"
+    children:
+      - type: rising
+        x: 6
+        y: 6
+        w: 20
+        d: 24
+        h: 14
+        color: rebeccapurple
+  - id: rotor
+    type: ring
+    plane: z
+    x: 40
+    y: 30
+    z: 24
+    radius: 14
+    fill: "rgba(224, 62, 45, 0.25)"
+    stroke: "#c0392b"
+  - id: rail
+    type: line
+    points: [[0, 0, 26], [80, 0, 26]]
+    color: darkorange
+cables:
+  - from: base
+    to: tray
+    color: "#1b998b"
+labels:
+  - target: tray
+    name: Tray
+    placement: side
+    color: "color-mix(in oklab, #e03e2d, #000000 15%)"
+`);
+  assert.equal(spec.style, "technical");
+  assert.equal(spec.colors?.accent, "#e03e2d");
+
+  const svg = renderIsoSvg(spec, "colors-all");
+  assert.match(svg, /class="iso iso--technical"/);
+  assert.match(svg, /--iso-surface:#fafafa/);
+  assert.match(svg, /--iso-accent:#e03e2d/);
+  assert.match(svg, /--iso-edge:rgb\(42, 46, 52\)/);
+  assert.match(svg, /class="colored" style="--iso-accent:oklch\(62% 0\.22 28\);--iso-edge:#222222"/);
+  assert.match(svg, /class="custom-fill" style="--iso-part-fill:#e8eef5"/);
+  assert.match(svg, /class="colored" style="--iso-accent:rebeccapurple"/);
+  assert.match(svg, /style="fill:#ff6600;stroke:none"/);
+  assert.match(svg, /style="stroke:navy"/);
+  assert.match(svg, /style="fill:coral;stroke:none"/);
+  assert.match(svg, /style="stroke:rgb\(10, 130, 80\)"/);
+  assert.match(svg, /style="fill:rgba\(224, 62, 45, 0\.25\);stroke:none"/);
+  assert.match(svg, /style="stroke:#c0392b"/);
+  assert.match(svg, /style="stroke:darkorange"/);
+  assert.match(svg, /class="cable" style="stroke:#1b998b"/);
+  assert.match(svg, /--iso-edge:crimson;--iso-ink:crimson;--muted:crimson/);
+  assert.match(svg, /--iso-edge:color-mix\(in oklab, #e03e2d, #000000 15%\)/);
+  assert.doesNotMatch(svg, /NaN|Infinity/);
+});
+
+test("iso color parser rejects unsafe CSS injection values and unknown styles", () => {
+  assert.throws(
+    () => parseIsoSpec(`style: neon\nparts:\n  - { w: 20, d: 20, h: 10 }\n`),
+    /style/i,
+  );
+  const badColors = [
+    "red; background: url(evil)",
+    "url(https://evil.example/x.svg)",
+    "var(--secret)",
+    "expression(alert(1))",
+    "#12",
+    "rgb(1, 2, 3))",
+    "not a color!",
+  ];
+  for (const bad of badColors) {
+    assert.throws(
+      () => parseIsoSpec(`accent: "${bad}"\nparts:\n  - { w: 20, d: 20, h: 10 }\n`),
+      /Invalid color/i,
+      `accent must reject "${bad}"`,
+    );
+    assert.throws(
+      () => parseIsoSpec(`parts:\n  - { w: 20, d: 20, h: 10, color: "${bad}" }\n`),
+      /Invalid color/i,
+      `part.color must reject "${bad}"`,
+    );
+    assert.throws(
+      () => parseIsoSpec(`parts:\n  - { w: 20, d: 20, h: 10, features: [{ face: top, type: rect, u: 0.1, v: 0.1, w: 0.2, h: 0.2, fill: "${bad}" }] }\n`),
+      /Invalid color|fill/i,
+      `feature.fill must reject "${bad}"`,
+    );
+  }
+});
+
+test("box taper, rounded orientedBox, slits grid, fan blades, rect corner radius, and left-gutter side labels", () => {
+  const spec = parseIsoSpec(`
+style: technical
+parts:
+  - id: cap
+    x: 0
+    y: 0
+    z: 0
+    w: 40
+    d: 30
+    h: 12
+    r: 3
+    taper: 0.2
+    features:
+      - { face: top, type: rect, u: 0.1, v: 0.1, w: 0.8, h: 0.8, r: 2, fill: none }
+      - { face: front, type: grid, style: slits, u: 0.1, v: 0.2, w: 0.8, h: 0.6, cols: 5, rows: 1 }
+      - { face: right, type: ring, u: 0.5, v: 0.5, radius: 8, rings: [8, 3], blades: 7 }
+  - id: lid
+    x: 60
+    y: 0
+    z: 0
+    w: 40
+    d: 30
+    h: 6
+    r: 4
+    rx: -30
+    pivot: [60, 0, 0]
+labels:
+  - target: cap
+    name: Left callout
+    value: left gutter
+    placement: side
+    side: end
+  - target: lid
+    name: Right callout
+    value: right gutter
+    placement: side
+    side: start
+`);
+  const svg = renderIsoSvg(spec, "new-features");
+  // Tapered box produces sloped top face with valid polygon/path geometry and no NaN.
+  assert.doesNotMatch(svg, /NaN|Infinity/);
+  // Rounded rect feature emits a multi-point polygon (> 4 vertices) on the top face.
+  const roundedRectMatch = svg.match(/<path class="etch" d="M[^"]+Z"\/>/g) ?? [];
+  assert.ok(roundedRectMatch.some((p) => (p.match(/L/g)?.length ?? 0) >= 8), "expected rounded rect feature path with >= 8 segments");
+  // Slits grid renders 5 open single-stroke etch segments in one path (no Z closure).
+  const openEtchPaths = [...svg.matchAll(/<path class="etch" d="([^"]+)"\/>/g)]
+    .map((m) => m[1])
+    .filter((d) => !d.includes("Z"));
+  assert.ok(
+    openEtchPaths.some((d) => (d.match(/M/g)?.length ?? 0) === 5 && (d.match(/L/g)?.length ?? 0) === 5),
+    "expected slits grid to emit 5 open single-stroke segments",
+  );
+  // Fan blades render 7 shaded swept paddles combined into a single class="left" path (7 closed subpaths).
+  const leftPathDs = [...svg.matchAll(/<path class="left" d="([^"]+)"\/>/g)].map((m) => m[1]);
+  assert.ok(
+    leftPathDs.some((d) => (d.match(/Z/g)?.length ?? 0) === 7),
+    "expected 7 shaded fan blade subpaths in class=\"left\" path",
+  );
+  // Left-gutter side label anchors text with text-anchor="end" and stays inside positive viewBox X.
+  assert.match(svg, /<text class="name" x="([0-9.]+)" y="[0-9.]+" text-anchor="end"[^>]*>Left callout<\/text>/);
+  assert.match(svg, /<text class="name" x="([0-9.]+)" y="[0-9.]+" text-anchor="start"[^>]*>Right callout<\/text>/);
+  // Invalid taper and blades bounds are rejected.
+  assert.throws(() => parseIsoSpec(`parts:\n  - { w: 20, d: 20, h: 10, taper: -0.1 }\n`), /taper/i);
+  assert.throws(() => parseIsoSpec(`parts:\n  - { w: 20, d: 20, h: 10, features: [{ face: top, type: ring, u: 0.5, v: 0.5, radius: 5, blades: -1 }] }\n`), /blades/i);
+});
+
+test("technical top labels preserve explicit side: end fallback and stop leaders below bottom text line", () => {
+  const spec = parseIsoSpec(`
+style: technical
+width: 240
+pad: 16
+parts:
+  - { id: wing, x: 0, y: 0, z: 0, w: 40, d: 20, h: 20 }
+  - { id: bus, x: 60, y: 0, z: 0, w: 40, d: 20, h: 30 }
+labels:
+  - { anchor: [24, 10, 20], name: "Solar array", value: "3 panels per wing wide", placement: top, side: end }
+  - { target: bus, name: "Antenna", value: "1.6 m reflector", placement: top, side: start }
+`);
+  const svg = renderIsoSvg(spec, "technical-top-leaders");
+  // Explicit side: end keeps text-anchor="end" when stem clearance >= 48px instead of flipping to start.
+  assert.match(svg, /<text class="name" x="[0-9.]+" y="14" text-anchor="end"[^>]*>Solar array<\/text>/);
+  assert.match(svg, /<text class="value" x="[0-9.]+" y="29" text-anchor="end"[^>]*>3 panels per wing wide<\/text>/);
+
+  // In technical style, vertical top leaders stop below the second text line (y2 = 34, below baseline y = 29).
+  const topLabels = extractTopLabels(svg);
+  assert.equal(topLabels.length, 2);
+  for (const item of topLabels) {
+    assert.ok(
+      item.leaderY2 > item.textBottomY,
+      `${item.name}: technical leader y2=${item.leaderY2} must stop below textBottomY=${item.textBottomY}`,
+    );
+  }
+
+  // Technical light CSS uses uniform stroke-width: 1, #171717 ink, and regular-weight .name headings.
+  const html = render("# Technical\n\n```iso\nstyle: technical\nparts:\n  - { x: 0, y: 0, z: 0, w: 20, d: 20, h: 10 }\n```\n", {
+    theme: "light",
+  }).html;
+  assert.match(html, /svg\.iso\.iso--technical\s*\{[\s\S]*?--iso-ink:\s*#171717;[\s\S]*?stroke-width:\s*1;/);
+  assert.match(html, /svg\.iso\.iso--technical \.name\s*\{\s*font-weight:\s*400;\s*\}/);
+});
+
+
+
+
