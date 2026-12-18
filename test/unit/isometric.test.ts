@@ -2,7 +2,14 @@ import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 import { performance } from "node:perf_hooks";
 import { test } from "node:test";
-import { createIso, depthSort, fit, type IsoBox } from "../../src/pipeline/isometric.js";
+import {
+  createIso,
+  cylinderBounds,
+  depthSort,
+  fit,
+  orientedBoxBounds,
+  type IsoBox,
+} from "../../src/pipeline/isometric.js";
 import { parseIsoSpec, renderIsoBlock, renderIsoSvg } from "../../src/pipeline/iso.js";
 import { render } from "../../src/pipeline/renderFile.js";
 
@@ -306,11 +313,11 @@ test("docs/examples/ISOMETRIC.md builds cleanly in presentation and document mod
 
   const pres = render(source, { title: "Isometric showcase" });
   assert.equal(pres.type, "presentation");
-  assert.equal(pres.slideCount, 6);
+  assert.equal(pres.slideCount, 14);
   assert.doesNotMatch(pres.html, /silmaril-iso-error/);
 
   const figures = pres.html.match(/<figure class="silmaril-iso">/g) ?? [];
-  assert.equal(figures.length, 5, "expected 5 rendered isometric figures in showcase deck");
+  assert.equal(figures.length, 15, "expected 15 rendered isometric figures in showcase deck");
 
   const doc = render(`:::silmaril document\n:::\n\n${source}`, { title: "Isometric doc" });
   assert.equal(doc.type, "document");
@@ -1115,4 +1122,483 @@ parts:
   assert.ok(smallW >= 300 && smallW <= 460, `compact 2-part auto width should be compact, got ${smallW}`);
   assert.ok(wideW >= 760 && wideW <= 880, `wide 4-stage auto width should expand up to slide card width, got ${wideW}`);
   assert.ok(wideW > smallW, `wide scene (${wideW}) must auto-size wider than compact scene (${smallW})`);
+});
+
+test("createIso cylinder supports x, y, and z axes with accurate bounds and non-overlapping cap/barrel paths", () => {
+  const xCyl = { x: 10, y: 20, z: 15, radius: 8, h: 12, axis: "x" as const };
+  const yCyl = { x: 40, y: 10, z: 15, radius: 8, h: 12, axis: "y" as const };
+  const zCyl = { x: 70, y: 20, z: 0, radius: 8, h: 12, axis: "z" as const };
+
+  assert.deepEqual(cylinderBounds(xCyl), { x: 10, y: 12, z: 7, w: 12, d: 16, h: 16 });
+  assert.deepEqual(cylinderBounds(yCyl), { x: 32, y: 10, z: 7, w: 16, d: 12, h: 16 });
+  assert.deepEqual(cylinderBounds(zCyl), { x: 62, y: 12, z: 0, w: 16, d: 16, h: 12 });
+
+  const frame = fit([cylinderBounds(xCyl), cylinderBounds(yCyl), cylinderBounds(zCyl)], { width: 480, pad: 16 });
+  const iso = createIso(frame);
+
+  const xf = iso.cylinder(xCyl);
+  const yf = iso.cylinder(yCyl);
+  assert.match(xf.left, /^M/, "x-axis cylinder must emit barrel path in left");
+  assert.match(xf.right, /^M/, "x-axis cylinder must emit near end cap in right");
+  assert.match(xf.edges, /^M/, "x-axis cylinder must emit silhouette and cap rim edges");
+  assert.equal(xf.top, "", "x-axis cylinder leaves top empty so right cap paints cleanly over barrel");
+
+  assert.match(yf.left, /^M/, "y-axis cylinder must emit near end cap in left");
+  assert.match(yf.right, /^M/, "y-axis cylinder must emit barrel path in right");
+  assert.match(yf.edges, /^M/, "y-axis cylinder must emit silhouette and cap rim edges");
+  assert.equal(yf.top, "", "y-axis cylinder leaves top empty");
+});
+
+test("orientedBox projects tilted 3D boxes with back-face culling, AABB bounds, and face point mapping", () => {
+  const lid = { x: 0, y: 0, z: 10, w: 80, d: 4, h: 52, rx: 20, pivot: [40, 0, 10] as const };
+  const bounds = orientedBoxBounds(lid);
+  // Right-handed Rx(+20 deg) leans the top (+z) of the 52-unit lid backward into negative Y.
+  assert.ok(bounds.y < 0, `tilted lid AABB should extend into negative Y, got y=${bounds.y}`);
+  assert.ok(bounds.h > 45 && bounds.h < 54, `tilted lid vertical span should be ~50, got h=${bounds.h}`);
+
+  const frame = fit([bounds], { width: 400, pad: 16 });
+  const iso = createIso(frame);
+  const result = iso.orientedBox(lid);
+
+  assert.ok(result.visibleFaces.has("front"), "tilted laptop lid must expose its front screen face");
+  assert.ok(result.visibleFaces.has("right"), "tilted laptop lid must expose its right side edge");
+  assert.ok(result.visibleFaces.has("top"), "tilted laptop lid must expose its top edge");
+  assert.ok(!result.visibleFaces.has("back"), "tilted laptop lid must cull its back face");
+  assert.match(result.faces.left, /^M/, "front screen face must emit left-shaded path");
+  assert.match(result.faces.edges, /^M/, "oriented box must emit crisp visible edges");
+
+  const screenCenter = result.mapFace("front", 0.5, 0.5);
+  assert.ok(screenCenter[2] > 30, `screen center should lift above z=30, got ${screenCenter[2]}`);
+  assert.ok(screenCenter[1] < 0, `screen center should lean backward in Y, got ${screenCenter[1]}`);
+});
+
+test("slabWithHoles and extrudeWithHoles emit evenodd top contours and clipped inner far walls", () => {
+  const box: IsoBox = { x: 0, y: 0, z: 0, w: 100, d: 60, h: 8, r: 4 };
+  const frame = fit([box], { width: 480, pad: 16 });
+  const iso = createIso(frame);
+
+  const res = iso.slabWithHoles(box, [
+    { kind: "circle", x: 12, y: 12, radius: 4 },
+    { kind: "rect", x: 35, y: 20, w: 30, d: 10, r: 5 },
+  ]);
+
+  // Evenodd top path has 3 closed subpaths: outer boundary + 2 holes.
+  const subpathCount = (res.faces.top.match(/Z/g) ?? []).length;
+  assert.equal(subpathCount, 3, `expected 3 closed subpaths in evenodd top, got ${subpathCount}`);
+  assert.equal(res.holeWalls.length, 2, "expected inner far wall records for both holes");
+  for (const hole of res.holeWalls) {
+    assert.match(hole.clip, /^M.*Z$/, "hole clip must be a closed path");
+    assert.ok(hole.left.length > 0 || hole.right.length > 0, "hole must emit visible inner far walls");
+    assert.match(hole.edges, /^M/, "hole must emit inner rim edges");
+  }
+
+  const extRes = iso.extrudeWithHoles(
+    [[0, 0], [80, 0], [80, 50], [0, 50]],
+    0,
+    6,
+    [{ kind: "polygon", points: [[20, 15], [50, 15], [35, 35]] }],
+  );
+  assert.equal((extRes.faces.top.match(/Z/g) ?? []).length, 2);
+  assert.equal(extRes.holeWalls.length, 1);
+});
+
+test("top-level view/rotate rotates the 3D scene and reveals 4-sided face details", () => {
+  const baseSpec = `
+parts:
+  - id: server
+    x: 0
+    y: 0
+    w: 60
+    d: 40
+    h: 24
+    detail:
+      vents: front
+      panel: back
+      light:
+        side: front
+        state: on
+    features:
+      - type: ring
+        face: back
+        u: 0.5
+        v: 0.5
+        radius: 6
+        spokes: 4
+`;
+  const frontView = renderIsoSvg(parseIsoSpec(`view: front-right\n${baseSpec}`), "v-fr");
+  const backView = renderIsoSvg(parseIsoSpec(`view: back-left\n${baseSpec}`), "v-bl");
+  const rot180View = renderIsoSvg(parseIsoSpec(`rotate: 180\n${baseSpec}`), "v-bl");
+
+  // Front view shows front light + front vents, hides back ring/panel.
+  assert.match(frontView, /class="light"/, "front-right view must render front status light");
+  // Back view (180 deg) hides front light and reveals the back-face panel & spoked ring.
+  assert.doesNotMatch(backView, /class="light"/, "back-left view must cull front-only light");
+  assert.match(backView, /class="etch"/, "back-left view must reveal back-face panel and spoked ring");
+  assert.equal(backView, rot180View, "view: back-left and rotate: 180 must render identical SVG");
+
+  // All 4 compass aliases parse cleanly; invalid angle throws.
+  assert.equal(parseIsoSpec(`view: sw\n${baseSpec}`).view, 90);
+  assert.equal(parseIsoSpec(`view: ne\n${baseSpec}`).view, 270);
+  assert.throws(() => parseIsoSpec(`rotate: 45\n${baseSpec}`), /rotate|view/i);
+});
+
+test("face features render grids, honeycombs, concentric spoked rings, rects, and accented waveforms", () => {
+  const svg = renderIsoSvg(
+    parseIsoSpec(`
+parts:
+  - id: scope
+    x: 0
+    y: 0
+    w: 90
+    d: 50
+    h: 44
+    features:
+      - type: grid
+        face: front
+        style: lines
+        cols: 8
+        rows: 4
+        u: 0.08
+        v: 0.12
+        w: 0.52
+        h: 0.62
+      - type: polyline
+        face: front
+        state: on
+        points:
+          - [0.10, 0.50]
+          - [0.22, 0.25]
+          - [0.34, 0.65]
+          - [0.56, 0.35]
+      - type: grid
+        face: right
+        style: honeycomb
+        cols: 5
+        rows: 3
+      - type: ring
+        face: top
+        u: 0.5
+        v: 0.5
+        radius: 14
+        rings: 3
+        spokes: 6
+      - type: rect
+        face: front
+        u: 0.70
+        v: 0.70
+        w: 0.20
+        h: 0.14
+        fill: accent
+`),
+    "features-test",
+  );
+
+  assert.match(svg, /class="etch"/, "grid, honeycomb, and rings must emit etch paths");
+  assert.match(svg, /class="accent-stroke"/, "state: on face polyline must emit accent-stroke path");
+  assert.match(svg, /class="fill-accent"/, "fill: accent face rect must emit fill-accent path");
+});
+
+test("holes on boxes, extrudes, and layers emit evenodd tops and clipped inner walls", () => {
+  const svg = renderIsoSvg(
+    parseIsoSpec(`
+w: 90
+d: 54
+h: 6
+gap: 14
+layers:
+  - id: pcb
+    name: PCB
+    holes:
+      - { type: circle, x: 8, y: 8, radius: 3 }
+      - { type: circle, x: 82, y: 46, radius: 3 }
+  - id: glass
+    name: Display glass
+    holes:
+      - { type: rect, x: 30, y: 6, w: 30, d: 6, r: 3 }
+`),
+    "holes-test",
+  );
+
+  assert.match(svg, /fill-rule="evenodd"/, "slabs with holes must render evenodd top faces");
+  assert.match(svg, /<clipPath id="holes-test-c-1">/, "holes must emit scoped clipPath for inner far walls");
+});
+
+test("enclosure supports cylinder and extrude children, plus tilted boxes, x/y cylinders, standalone rings/lines, ghost, and repeat", () => {
+  const svg = renderIsoSvg(
+    parseIsoSpec(`
+parts:
+  - id: hdd
+    type: enclosure
+    x: 0
+    y: 0
+    w: 96
+    d: 68
+    h: 22
+    wall: 4
+    floor: 3
+    children:
+      - id: platters
+        type: cylinder
+        x: 32
+        y: 30
+        radius: 22
+        h: 3
+        stack: 3
+        gap: 2
+        ring: true
+      - id: arm
+        type: extrude
+        z: 10
+        h: 3
+        state: on
+        points:
+          - [58, 12]
+          - [78, 16]
+          - [74, 24]
+          - [50, 32]
+  - id: lid
+    x: 110
+    y: 0
+    w: 60
+    d: 4
+    h: 40
+    rx: 18
+    pivot: [140, 0, 0]
+    features:
+      - type: grid
+        face: front
+        style: cells
+        cols: 2
+        rows: 3
+        active: [[0, 1]]
+  - id: wheel
+    type: cylinder
+    axis: x
+    x: 170
+    y: 25
+    z: 20
+    radius: 10
+    h: 6
+    spokes: 4
+  - id: rotor-env
+    type: ring
+    plane: z
+    x: 140
+    y: 60
+    z: 28
+    radius: 18
+    dashed: true
+    state: on
+  - id: wire
+    type: line
+    points: [[96, 30, 8], [110, 30, 8], [110, 30, 20]]
+    dashed: true
+    state: on
+  - id: ghost-stack
+    type: cylinder
+    x: 210
+    y: 30
+    radius: 12
+    h: 8
+    stack: 2
+    ghost: true
+  - id: keys
+    x: 0
+    y: 84
+    w: 8
+    d: 8
+    h: 5
+    r: 1.5
+    repeat:
+      cols: 4
+      rows: 2
+      dx: 10
+      dy: 10
+      active: [[2, 0]]
+      skip: [[3, 1]]
+`),
+    "full-showcase-test",
+  );
+
+  assert.doesNotMatch(svg, /silmaril-iso-error/);
+  assert.match(svg, /class="ghost"/, "ghost cylinder must emit ghost class");
+  assert.match(svg, /class="[^"]*dashed/, "dashed ring/line must emit dashed class");
+  assert.match(svg, /class="fill-accent"/, "active cell on tilted lid must emit fill-accent");
+  // Repeat grid of 4x2 with 1 skipped cell expands to 7 keycap boxes (1 active in state on).
+  const parsed = parseIsoSpec(`
+parts:
+  - x: 0
+    y: 0
+    w: 8
+    d: 8
+    h: 5
+    repeat:
+      cols: 4
+      rows: 2
+      dx: 10
+      dy: 10
+      active: [[2, 0]]
+      skip: [[3, 1]]
+`);
+  assert.equal(parsed.parts.length, 7);
+  assert.equal(parsed.parts.filter((p) => p.state === "on").length, 1);
+});
+
+test("all four view angles render every new primitive cleanly without NaN or errors", () => {
+  const sceneBody = `
+parts:
+  - id: bay
+    type: enclosure
+    x: 0
+    y: 0
+    w: 90
+    d: 70
+    h: 28
+    wall: 4
+    floor: 4
+    detail:
+      vents: all
+      panel: back
+      light: { side: left, state: on }
+    children:
+      - type: cylinder
+        x: 34
+        y: 30
+        z: 1
+        radius: 18
+        h: 4
+        rings: 3
+        spokes: 4
+      - type: cylinder
+        axis: x
+        x: 56
+        y: 30
+        z: 10
+        radius: 5
+        h: 18
+      - type: extrude
+        z: 6
+        h: 3
+        points: [[6, 6], [28, 12], [24, 18], [6, 14]]
+        holes:
+          - type: circle
+            x: 12
+            y: 11
+            radius: 2.5
+  - id: lid
+    type: box
+    x: 0
+    y: -6
+    z: 28
+    w: 90
+    d: 5
+    h: 55
+    rx: 22
+    pivot: [45, 0, 28]
+    features:
+      - type: rect
+        face: front
+        u: 0.08
+        v: 0.1
+        w: 0.84
+        h: 0.8
+        fill: surface
+      - type: polyline
+        face: front
+        state: on
+        points: [[0.14, 0.5], [0.4, 0.25], [0.65, 0.7], [0.85, 0.45]]
+  - id: pcb
+    type: box
+    x: 110
+    y: 10
+    w: 60
+    d: 50
+    h: 8
+    holes:
+      - type: circle
+        x: 18
+        y: 25
+        radius: 7
+      - type: rect
+        x: 34
+        y: 16
+        w: 16
+        d: 18
+        r: 4
+    features:
+      - type: grid
+        face: top
+        style: honeycomb
+        cols: 4
+        rows: 3
+        u: 0.1
+        v: 0.1
+        w: 0.8
+        h: 0.8
+  - type: ring
+    plane: x
+    x: 180
+    y: 35
+    z: 15
+    radius: 10
+    rings: 2
+    spokes: 4
+    dashed: true
+  - type: line
+    points: [[110, 35, 10], [180, 35, 15]]
+    dashed: true
+    state: on
+cables:
+  - from: bay
+    to: pcb
+    dashed: true
+    state: on
+`;
+
+  const views = ["front-right", "front-left", "back-left", "back-right"] as const;
+  const outputs = views.map((view) => renderIsoBlock(`view: ${view}\n${sceneBody}`, `rot-${view}`));
+  for (let i = 0; i < outputs.length; i += 1) {
+    assert.doesNotMatch(outputs[i], /silmaril-iso-error/, `view ${views[i]} must not error`);
+    assert.doesNotMatch(outputs[i], /NaN|Infinity/, `view ${views[i]} must not emit NaN/Infinity`);
+    assert.match(outputs[i], /class="cable on dashed"/, `view ${views[i]} must keep dashed cable`);
+    assert.match(outputs[i], /fill-rule="evenodd"/, `view ${views[i]} must keep punched holes`);
+  }
+  // Distinct views produce distinct projected geometry.
+  assert.notEqual(outputs[0], outputs[1]);
+  assert.notEqual(outputs[0], outputs[2]);
+  assert.notEqual(outputs[1], outputs[3]);
+});
+
+test("strict validation rejects invalid view, conflicting view/rotate, bad feature/hole/axis, and repeat caps", () => {
+  assert.throws(() => parseIsoSpec("view: diagonal\nparts:\n  - { w: 10, d: 10, h: 10 }"), /Invalid view/);
+  assert.throws(
+    () => parseIsoSpec("view: 90\nrotate: 180\nparts:\n  - { w: 10, d: 10, h: 10 }"),
+    /Conflicting "view"/,
+  );
+  assert.throws(
+    () => parseIsoSpec("parts:\n  - { type: cylinder, radius: 10, h: 10, axis: w }"),
+    /Invalid axis/,
+  );
+  assert.throws(
+    () => parseIsoSpec("parts:\n  - { w: 20, d: 20, h: 10, features: [{ type: star }] }"),
+    /Unsupported feature type/,
+  );
+  assert.throws(
+    () => parseIsoSpec("parts:\n  - { w: 20, d: 20, h: 10, holes: [{ type: hex, x: 5, y: 5 }] }"),
+    /Invalid hole type/,
+  );
+  assert.throws(
+    () => parseIsoSpec("parts:\n  - { w: 10, d: 10, h: 10, repeat: { cols: 20, rows: 20 } }"),
+    /exceeds maximum of 256 clones/,
+  );
+  // Three 200-clone repeats exceed MAX_ISO_PARTS (512).
+  assert.throws(
+    () => parseIsoSpec(`
+parts:
+  - { w: 5, d: 5, h: 5, repeat: { cols: 20, rows: 10 } }
+  - { w: 5, d: 5, h: 5, repeat: { cols: 20, rows: 10 } }
+  - { w: 5, d: 5, h: 5, repeat: { cols: 20, rows: 10 } }
+`),
+    /exceeds maximum of 512 rendered solids/,
+  );
 });

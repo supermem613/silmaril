@@ -1,25 +1,70 @@
 import { parse as parseYaml } from "yaml";
 import {
   createIso,
+  cylinderBounds,
   depthSort,
   fit,
+  orientedBoxBounds,
   type GroundPoint,
+  type IsoAxis,
   type IsoBox,
+  type IsoBoxFaceName,
   type IsoFaces,
+  type IsoHole,
   type IsoProjection,
   type WorldPoint,
 } from "./isometric.js";
+import {
+  axisBoxFaceMapper,
+  polylineBounds,
+  renderCylinderCapDetail,
+  renderFaceFeatures,
+  renderHoleWalls,
+  renderRing3D,
+  ringBounds,
+  rotBox2D,
+  rotCylinderOriginAndAxis,
+  rotFeatureForView,
+  rotHoleLocal,
+  rotHoleWorld,
+  rotLocalBox2D,
+  rotLocalPoint2D,
+  rotPlane,
+  rotPoint2D,
+  rotPoint3D,
+  rotVerticalFace,
+  type IsoFaceFeature,
+  type IsoFeatureFace,
+  type IsoFeatureFill,
+  type IsoGridStyle,
+  type IsoVerticalFace,
+  type IsoViewAngle,
+} from "./isoFeatures.js";
+
+export type {
+  IsoFaceFeature,
+  IsoFeatureFace,
+  IsoFeatureFill,
+  IsoGridStyle,
+  IsoVerticalFace,
+  IsoViewAngle,
+} from "./isoFeatures.js";
 
 export type IsoState = "normal" | "on" | "partial" | "off";
-export type IsoFaceSide = "front" | "side" | "both";
+export type IsoFaceSide = "front" | "side" | "right" | "back" | "left" | "both" | "all";
 export type IsoLabelSide = "auto" | "start" | "end";
 export type IsoLabelPlacement = "top" | "side";
 
+export interface IsoLightDetail {
+  readonly sides: readonly IsoVerticalFace[];
+  readonly state: "on" | "off";
+}
+
 export interface IsoFaceDetail {
-  readonly vents?: IsoFaceSide;
+  readonly vents?: readonly IsoVerticalFace[];
   readonly ventCount?: number;
-  readonly panel?: IsoFaceSide;
-  readonly light?: "on" | "off";
+  readonly panel?: readonly IsoVerticalFace[];
+  readonly light?: IsoLightDetail;
 }
 
 export interface IsoInlineLabel {
@@ -39,8 +84,16 @@ export interface IsoBoxPart {
   readonly d: number;
   readonly h: number;
   readonly r?: number;
+  readonly rx?: number;
+  readonly ry?: number;
+  readonly rz?: number;
+  readonly pivot?: WorldPoint;
   readonly state: IsoState;
+  readonly dashed?: boolean;
+  readonly ghost?: boolean;
   readonly detail?: IsoFaceDetail;
+  readonly features?: readonly IsoFaceFeature[];
+  readonly holes?: readonly IsoHole[];
   readonly label?: IsoInlineLabel;
 }
 
@@ -52,10 +105,15 @@ export interface IsoCylinderPart {
   readonly z: number;
   readonly radius: number;
   readonly h: number;
+  readonly axis: IsoAxis;
   readonly stack: number;
   readonly gap: number;
   readonly state: IsoState;
+  readonly dashed?: boolean;
+  readonly ghost?: boolean;
   readonly ring: boolean;
+  readonly rings: number;
+  readonly spokes: number;
   readonly label?: IsoInlineLabel;
 }
 
@@ -70,7 +128,10 @@ export interface IsoRisingChild {
   readonly r?: number;
   readonly sink: number;
   readonly state: IsoState;
+  readonly dashed?: boolean;
   readonly groove: boolean;
+  readonly detail?: IsoFaceDetail;
+  readonly features?: readonly IsoFaceFeature[];
   readonly label?: IsoInlineLabel;
 }
 
@@ -85,10 +146,53 @@ export interface IsoSolidChild {
   readonly h: number;
   readonly r?: number;
   readonly state: IsoState;
+  readonly dashed?: boolean;
+  readonly ghost?: boolean;
+  readonly detail?: IsoFaceDetail;
+  readonly features?: readonly IsoFaceFeature[];
+  readonly holes?: readonly IsoHole[];
   readonly label?: IsoInlineLabel;
 }
 
-export type IsoEnclosureChild = IsoRisingChild | IsoSolidChild;
+export interface IsoCylinderChild {
+  readonly kind: "cylinder";
+  readonly id?: string;
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly radius: number;
+  readonly h: number;
+  readonly axis: IsoAxis;
+  readonly stack: number;
+  readonly gap: number;
+  readonly state: IsoState;
+  readonly dashed?: boolean;
+  readonly ghost?: boolean;
+  readonly ring: boolean;
+  readonly rings: number;
+  readonly spokes: number;
+  readonly label?: IsoInlineLabel;
+}
+
+export interface IsoExtrudeChild {
+  readonly kind: "extrude";
+  readonly id?: string;
+  readonly points: readonly GroundPoint[];
+  readonly z: number;
+  readonly h: number;
+  readonly state: IsoState;
+  readonly dashed?: boolean;
+  readonly ghost?: boolean;
+  readonly holes?: readonly IsoHole[];
+  readonly features?: readonly IsoFaceFeature[];
+  readonly label?: IsoInlineLabel;
+}
+
+export type IsoEnclosureChild =
+  | IsoRisingChild
+  | IsoSolidChild
+  | IsoCylinderChild
+  | IsoExtrudeChild;
 
 export interface IsoEnclosurePart {
   readonly kind: "enclosure";
@@ -102,7 +206,10 @@ export interface IsoEnclosurePart {
   readonly wall: number;
   readonly floor: number;
   readonly state: IsoState;
+  readonly dashed?: boolean;
+  readonly ghost?: boolean;
   readonly detail?: IsoFaceDetail;
+  readonly features?: readonly IsoFaceFeature[];
   readonly items: readonly IsoEnclosureChild[];
   readonly label?: IsoInlineLabel;
 }
@@ -114,10 +221,47 @@ export interface IsoExtrudePart {
   readonly z: number;
   readonly h: number;
   readonly state: IsoState;
+  readonly dashed?: boolean;
+  readonly ghost?: boolean;
+  readonly holes?: readonly IsoHole[];
+  readonly features?: readonly IsoFaceFeature[];
   readonly label?: IsoInlineLabel;
 }
 
-export type IsoPart = IsoBoxPart | IsoCylinderPart | IsoEnclosurePart | IsoExtrudePart;
+export interface IsoRingPart {
+  readonly kind: "ring";
+  readonly id?: string;
+  readonly plane: IsoAxis;
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly radius: number;
+  readonly rings: number | readonly number[];
+  readonly spokes: number;
+  readonly segments: number;
+  readonly fill: IsoFeatureFill;
+  readonly state: IsoState;
+  readonly dashed: boolean;
+  readonly label?: IsoInlineLabel;
+}
+
+export interface IsoLinePart {
+  readonly kind: "line";
+  readonly id?: string;
+  readonly points: readonly WorldPoint[];
+  readonly close: boolean;
+  readonly state: IsoState;
+  readonly dashed: boolean;
+  readonly label?: IsoInlineLabel;
+}
+
+export type IsoPart =
+  | IsoBoxPart
+  | IsoCylinderPart
+  | IsoEnclosurePart
+  | IsoExtrudePart
+  | IsoRingPart
+  | IsoLinePart;
 
 export interface IsoCable {
   readonly points?: readonly WorldPoint[];
@@ -125,6 +269,7 @@ export interface IsoCable {
   readonly to?: string;
   readonly z?: number;
   readonly state: IsoState;
+  readonly dashed?: boolean;
 }
 
 export interface IsoLabelSpec {
@@ -140,6 +285,7 @@ export type IsoWidth = number | "auto";
 
 export interface IsoSpec {
   readonly title?: string;
+  readonly view: IsoViewAngle;
   readonly width: IsoWidth;
   readonly pad: number;
   readonly parts: readonly IsoPart[];
@@ -148,13 +294,18 @@ export interface IsoSpec {
 }
 
 // Resource limits keep YAML parsing and SVG emission bounded against accidental or adversarial specs.
-// Typical rich engineering diagrams are 0.5-3 KB with 4-24 parts; limits provide 10x+ headroom.
+// Measured against the densest realistic hardware diagram (65% mechanical keyboard ~85 solids,
+// multi-rack server floor ~100 solids, 200-part benchmark ~23ms); 512 gives ~5x headroom.
 const MAX_ISO_SOURCE_BYTES = 65_536;
-const MAX_ISO_PARTS = 256;
+const MAX_ISO_PARTS = 512;
 const MAX_ISO_CABLES = 128;
 const MAX_ISO_POLYLINE_POINTS = 128;
 const MAX_ISO_LABELS = 64;
 const MAX_ISO_STACK = 24;
+const MAX_ISO_FEATURES_PER_PART = 64;
+const MAX_ISO_HOLES_PER_PART = 32;
+const MAX_ISO_GRID_DIM = 48;
+const MAX_ISO_REPEAT_TOTAL = 256;
 const MAX_COORDINATE = 100_000;
 const MIN_ISO_WIDTH = 120;
 const MAX_ISO_WIDTH = 1_600;
@@ -177,9 +328,29 @@ const ISO_SCOPE_SENTINEL = "__SILMARIL_ISO_SCOPE__";
 const GRAPHEME_SEGMENTER = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 const ALLOWED_STATES = new Set<IsoState>(["normal", "on", "partial", "off"]);
-const ALLOWED_FACE_SIDES = new Set<IsoFaceSide>(["front", "side", "both"]);
+const ALLOWED_AXES = new Set<IsoAxis>(["x", "y", "z"]);
+const ALLOWED_FEATURE_FACES = new Set<IsoFeatureFace>(["top", "front", "right", "back", "left"]);
+const ALLOWED_FEATURE_FILLS = new Set<IsoFeatureFill>([
+  "none",
+  "surface",
+  "etch",
+  "accent",
+  "top",
+  "left",
+  "right",
+]);
+const ALLOWED_GRID_STYLES = new Set<IsoGridStyle>([
+  "lines",
+  "cells",
+  "filled",
+  "dots",
+  "slots",
+  "honeycomb",
+]);
 const ALLOWED_LABEL_SIDES = new Set<IsoLabelSide>(["auto", "start", "end"]);
 const ALLOWED_LABEL_PLACEMENTS = new Set<IsoLabelPlacement>(["top", "side"]);
+const AXIS_VISIBLE_FACES: ReadonlySet<IsoBoxFaceName> = new Set<IsoBoxFaceName>(["top", "front", "right"]);
+const TOP_ONLY_VISIBLE_FACES: ReadonlySet<IsoBoxFaceName> = new Set<IsoBoxFaceName>(["top"]);
 
 interface IsoCacheEntry {
   readonly template: string;
@@ -268,21 +439,110 @@ function readState(value: unknown, field: string): IsoState {
   return normalized;
 }
 
-function readFaceSide(value: unknown, field: string): IsoFaceSide | undefined {
+function readView(value: unknown, field: string): IsoViewAngle {
+  if (value === undefined || value === null) {
+    return 0;
+  }
+  if (typeof value === "number" && Number.isFinite(value)) {
+    const normalized = ((Math.round(value) % 360) + 360) % 360;
+    if (normalized === 0 || normalized === 90 || normalized === 180 || normalized === 270) {
+      return normalized;
+    }
+    throw new Error(`Invalid view angle ${value} in "${field}". Expected 0, 90, 180, or 270.`);
+  }
+  if (typeof value === "string") {
+    const key = value.trim().toLowerCase();
+    if (key === "front-right" || key === "se" || key === "0") {
+      return 0;
+    }
+    if (key === "front-left" || key === "sw" || key === "90") {
+      return 90;
+    }
+    if (key === "back-left" || key === "nw" || key === "180") {
+      return 180;
+    }
+    if (key === "back-right" || key === "ne" || key === "270" || key === "-90") {
+      return 270;
+    }
+  }
+  throw new Error(
+    `Invalid view "${String(value)}" in "${field}". Expected: front-right, front-left, back-left, back-right, se, sw, nw, ne, 0, 90, 180, or 270.`,
+  );
+}
+
+function readAxis(value: unknown, field: string, fallback: IsoAxis = "z"): IsoAxis {
+  if (value === undefined || value === null) {
+    return fallback;
+  }
+  if (typeof value !== "string") {
+    throw new Error(`Field "${field}" must be one of: x, y, z.`);
+  }
+  const normalized = value.trim().toLowerCase() as IsoAxis;
+  if (!ALLOWED_AXES.has(normalized)) {
+    throw new Error(`Invalid axis "${value}" in "${field}". Expected: x, y, z.`);
+  }
+  return normalized;
+}
+
+function readOptionalBoolean(value: unknown, field: string): boolean | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  if (typeof value !== "boolean") {
+    throw new Error(`Field "${field}" must be a boolean.`);
+  }
+  return value;
+}
+
+function readFaceSides(value: unknown, field: string): readonly IsoVerticalFace[] | undefined {
   if (value === undefined || value === null || value === false) {
     return undefined;
   }
   if (value === true) {
-    return "front";
+    return ["front"];
   }
-  if (typeof value !== "string") {
-    throw new Error(`Field "${field}" must be front, side, or both.`);
+  const expandToken = (raw: unknown, tokenField: string): readonly IsoVerticalFace[] => {
+    if (typeof raw !== "string") {
+      throw new Error(`Field "${tokenField}" must be front, side, right, back, left, both, or all.`);
+    }
+    const token = raw.trim().toLowerCase();
+    if (token === "front") {
+      return ["front"];
+    }
+    if (token === "side" || token === "right") {
+      return ["right"];
+    }
+    if (token === "back") {
+      return ["back"];
+    }
+    if (token === "left") {
+      return ["left"];
+    }
+    if (token === "both") {
+      return ["front", "right"];
+    }
+    if (token === "all") {
+      return ["front", "right", "back", "left"];
+    }
+    throw new Error(
+      `Invalid face side "${raw}" in "${tokenField}". Expected: front, side, right, back, left, both, or all.`,
+    );
+  };
+  if (Array.isArray(value)) {
+    if (value.length === 0) {
+      return undefined;
+    }
+    const out: IsoVerticalFace[] = [];
+    for (let i = 0; i < value.length; i += 1) {
+      for (const face of expandToken(value[i], `${field}[${i}]`)) {
+        if (!out.includes(face)) {
+          out.push(face);
+        }
+      }
+    }
+    return out;
   }
-  const normalized = value.trim().toLowerCase() as IsoFaceSide;
-  if (!ALLOWED_FACE_SIDES.has(normalized)) {
-    throw new Error(`Invalid face side "${value}" in "${field}". Expected: front, side, both.`);
-  }
-  return normalized;
+  return expandToken(value, field);
 }
 
 function readFaceDetail(value: unknown, prefix: string): IsoFaceDetail | undefined {
@@ -292,30 +552,448 @@ function readFaceDetail(value: unknown, prefix: string): IsoFaceDetail | undefin
   if (!isRecord(value)) {
     throw new Error(`Field "${prefix}.detail" must be an object.`);
   }
-  let vents: IsoFaceSide | undefined;
+  let vents: readonly IsoVerticalFace[] | undefined;
   let ventCount: number | undefined;
   if (typeof value.vents === "number") {
     const count = Math.round(readPositive(value.vents, `${prefix}.detail.vents`));
     ventCount = Math.min(16, Math.max(1, count));
-    vents = "front";
+    vents = ["front"];
   } else {
-    vents = readFaceSide(value.vents, `${prefix}.detail.vents`);
+    vents = readFaceSides(value.vents, `${prefix}.detail.vents`);
   }
-  const panel = readFaceSide(value.panel, `${prefix}.detail.panel`);
-  let light: "on" | "off" | undefined;
+  const panel = readFaceSides(value.panel, `${prefix}.detail.panel`);
+  let light: IsoLightDetail | undefined;
   if (value.light !== undefined && value.light !== null) {
     if (value.light === true || value.light === "on") {
-      light = "on";
+      light = { sides: ["front"], state: "on" };
     } else if (value.light === false || value.light === "off") {
-      light = "off";
+      light = { sides: ["front"], state: "off" };
+    } else if (isRecord(value.light)) {
+      const sides = readFaceSides(value.light.side ?? value.light.sides ?? "front", `${prefix}.detail.light.side`);
+      const rawState = value.light.state ?? "on";
+      if (rawState !== true && rawState !== false && rawState !== "on" && rawState !== "off") {
+        throw new Error(`Field "${prefix}.detail.light.state" must be on or off.`);
+      }
+      if (sides && sides.length > 0) {
+        light = { sides, state: rawState === false || rawState === "off" ? "off" : "on" };
+      }
     } else {
-      throw new Error(`Field "${prefix}.detail.light" must be on or off.`);
+      throw new Error(`Field "${prefix}.detail.light" must be on, off, or { side, state }.`);
     }
   }
   if (!vents && !panel && !light) {
     return undefined;
   }
   return { vents, ventCount, panel, light };
+}
+
+function readHoles(value: unknown, prefix: string): readonly IsoHole[] | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  if (!Array.isArray(value)) {
+    throw new Error(`Field "${prefix}.holes" must be a list.`);
+  }
+  if (value.length === 0) {
+    return undefined;
+  }
+  if (value.length > MAX_ISO_HOLES_PER_PART) {
+    throw new Error(`Field "${prefix}.holes" exceeds maximum of ${MAX_ISO_HOLES_PER_PART} holes.`);
+  }
+  return value.map((raw, idx): IsoHole => {
+    const field = `${prefix}.holes[${idx}]`;
+    if (!isRecord(raw)) {
+      throw new Error(`Entry "${field}" must be an object.`);
+    }
+    const kind = (
+      readOptionalString(raw.type ?? raw.shape ?? raw.kind, `${field}.type`)
+      ?? (raw.radius !== undefined ? "circle" : "rect")
+    ).toLowerCase();
+    if (kind === "circle" || kind === "round") {
+      return {
+        kind: "circle",
+        x: readNumber(raw.x, `${field}.x`),
+        y: readNumber(raw.y, `${field}.y`),
+        radius: readPositive(raw.radius ?? raw.r, `${field}.radius`),
+      };
+    }
+    if (kind === "rect" || kind === "pill" || kind === "slot") {
+      return {
+        kind: "rect",
+        x: readNumber(raw.x, `${field}.x`),
+        y: readNumber(raw.y, `${field}.y`),
+        w: readPositive(raw.w, `${field}.w`),
+        d: readPositive(raw.d, `${field}.d`),
+        r: raw.r !== undefined ? readNonNegative(raw.r, `${field}.r`) : undefined,
+      };
+    }
+    if (kind === "polygon" || kind === "poly") {
+      return {
+        kind: "polygon",
+        points: readGroundPoints(raw.points, `${field}.points`),
+      };
+    }
+    throw new Error(`Invalid hole type "${kind}" in "${field}". Expected: circle, rect, or polygon.`);
+  });
+}
+
+function readFeatureFace(value: unknown, field: string): IsoFeatureFace {
+  if (value === undefined || value === null) {
+    return "top";
+  }
+  if (typeof value !== "string") {
+    throw new Error(`Field "${field}" must be top, front, right, back, or left.`);
+  }
+  const normalized = value.trim().toLowerCase();
+  const mapped = normalized === "side" ? "right" : normalized;
+  if (!ALLOWED_FEATURE_FACES.has(mapped as IsoFeatureFace)) {
+    throw new Error(`Invalid feature face "${value}" in "${field}". Expected: top, front, right, back, or left.`);
+  }
+  return mapped as IsoFeatureFace;
+}
+
+function readFeatureFill(value: unknown, field: string, fallback: IsoFeatureFill = "none"): IsoFeatureFill {
+  if (value === undefined || value === null) {
+    return fallback;
+  }
+  if (typeof value !== "string") {
+    throw new Error(`Field "${field}" must be none, surface, etch, accent, top, left, or right.`);
+  }
+  const normalized = value.trim().toLowerCase() as IsoFeatureFill;
+  if (!ALLOWED_FEATURE_FILLS.has(normalized)) {
+    throw new Error(`Invalid fill "${value}" in "${field}". Expected: none, surface, etch, accent, top, left, or right.`);
+  }
+  return normalized;
+}
+
+function readFeatureRings(value: unknown, field: string): number | readonly number[] {
+  if (value === undefined || value === null) {
+    return 1;
+  }
+  if (typeof value === "number") {
+    const count = Math.round(readPositive(value, field));
+    if (count > 16) {
+      throw new Error(`Field "${field}" exceeds maximum of 16 rings.`);
+    }
+    return count;
+  }
+  if (Array.isArray(value) && value.length > 0) {
+    if (value.length > 16) {
+      throw new Error(`Field "${field}" exceeds maximum of 16 ring radii.`);
+    }
+    return value.map((entry, idx) => readPositive(entry, `${field}[${idx}]`));
+  }
+  throw new Error(`Field "${field}" must be a positive integer or a list of positive radii.`);
+}
+
+function readFeatures(value: unknown, prefix: string): readonly IsoFaceFeature[] | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  if (!Array.isArray(value)) {
+    throw new Error(`Field "${prefix}.features" must be a list.`);
+  }
+  if (value.length === 0) {
+    return undefined;
+  }
+  if (value.length > MAX_ISO_FEATURES_PER_PART) {
+    throw new Error(`Field "${prefix}.features" exceeds maximum of ${MAX_ISO_FEATURES_PER_PART} features.`);
+  }
+  return value.map((raw, idx): IsoFaceFeature => {
+    const field = `${prefix}.features[${idx}]`;
+    if (!isRecord(raw)) {
+      throw new Error(`Entry "${field}" must be an object.`);
+    }
+    const kind = (readOptionalString(raw.type ?? raw.kind, `${field}.type`) ?? "").toLowerCase();
+    const face = readFeatureFace(raw.face, `${field}.face`);
+    const dashed = readOptionalBoolean(raw.dashed, `${field}.dashed`) ?? false;
+    const accent = readOptionalBoolean(raw.accent, `${field}.accent`);
+    const state: IsoState = raw.state !== undefined && raw.state !== null
+      ? readState(raw.state, `${field}.state`)
+      : accent === true
+        ? "on"
+        : "normal";
+
+    if (kind === "rect" || kind === "frame" || kind === "panel") {
+      return {
+        kind: "rect",
+        face,
+        u: readNumber(raw.u ?? raw.x, `${field}.u`, 0),
+        v: readNumber(raw.v ?? raw.y, `${field}.v`, 0),
+        w: readPositive(raw.w, `${field}.w`),
+        h: readPositive(raw.h ?? raw.d, `${field}.h`),
+        fill: readFeatureFill(raw.fill, `${field}.fill`, "none"),
+        state,
+        dashed,
+      };
+    }
+
+    if (kind === "ring" || kind === "circle" || kind === "fan" || kind === "dial") {
+      const spokes = raw.spokes !== undefined
+        ? Math.min(32, Math.max(0, Math.round(readNonNegative(raw.spokes, `${field}.spokes`))))
+        : 0;
+      const segments = raw.segments !== undefined
+        ? Math.min(64, Math.max(8, Math.round(readPositive(raw.segments, `${field}.segments`))))
+        : 28;
+      return {
+        kind: "ring",
+        face,
+        u: readNumber(raw.u ?? raw.x, `${field}.u`, 0.5),
+        v: readNumber(raw.v ?? raw.y, `${field}.v`, 0.5),
+        radius: readPositive(raw.radius ?? raw.r, `${field}.radius`),
+        rings: readFeatureRings(raw.rings, `${field}.rings`),
+        spokes,
+        segments,
+        fill: readFeatureFill(raw.fill, `${field}.fill`, "none"),
+        state,
+        dashed,
+      };
+    }
+
+    if (kind === "grid" || kind === "vents" || kind === "mesh") {
+      const styleRaw = (readOptionalString(raw.style, `${field}.style`) ?? "lines").toLowerCase() as IsoGridStyle;
+      if (!ALLOWED_GRID_STYLES.has(styleRaw)) {
+        throw new Error(
+          `Invalid grid style "${styleRaw}" in "${field}.style". Expected: lines, cells, filled, dots, slots, or honeycomb.`,
+        );
+      }
+      const cols = Math.round(readPositive(raw.cols, `${field}.cols`, 4));
+      const rows = Math.round(readPositive(raw.rows, `${field}.rows`, 4));
+      if (cols > MAX_ISO_GRID_DIM || rows > MAX_ISO_GRID_DIM) {
+        throw new Error(`Field "${field}" grid dimensions exceed maximum of ${MAX_ISO_GRID_DIM}.`);
+      }
+      const gap = raw.gap !== undefined ? Math.min(0.45, readNonNegative(raw.gap, `${field}.gap`)) : 0.16;
+      const active = readRepeatKeySet(raw.active, `${field}.active`, cols, rows);
+      const active2D = new Set<string>();
+      for (const entry of active) {
+        const [c, r] = entry.split(",");
+        active2D.add(`${c},${r}`);
+      }
+      return {
+        kind: "grid",
+        face,
+        u: readNumber(raw.u ?? raw.x, `${field}.u`, 0.08),
+        v: readNumber(raw.v ?? raw.y, `${field}.v`, 0.08),
+        w: readPositive(raw.w, `${field}.w`, 0.84),
+        h: readPositive(raw.h ?? raw.d, `${field}.h`, 0.84),
+        cols,
+        rows,
+        gap,
+        style: styleRaw,
+        active: active2D,
+        state,
+        dashed,
+      };
+    }
+
+    if (kind === "line" || kind === "polyline" || kind === "path") {
+      if (!Array.isArray(raw.points) || raw.points.length < 2) {
+        throw new Error(`Field "${field}.points" must contain at least 2 [u, v] points.`);
+      }
+      if (raw.points.length > MAX_ISO_POLYLINE_POINTS) {
+        throw new Error(`Field "${field}.points" exceeds maximum of ${MAX_ISO_POLYLINE_POINTS} points.`);
+      }
+      const points: GroundPoint[] = raw.points.map((pt, ptIdx) => {
+        if (!Array.isArray(pt) || pt.length < 2) {
+          throw new Error(`Point ${ptIdx} in "${field}.points" must be [u, v].`);
+        }
+        return [
+          readNumber(pt[0], `${field}.points[${ptIdx}][0]`),
+          readNumber(pt[1], `${field}.points[${ptIdx}][1]`),
+        ] as const;
+      });
+      return {
+        kind: "polyline",
+        face,
+        points,
+        close: raw.close === true,
+        state,
+        dashed,
+      };
+    }
+
+    throw new Error(`Unsupported feature type "${kind}" in "${field}". Expected: rect, ring, grid, or polyline.`);
+  });
+}
+
+interface IsoRepeatConfig {
+  readonly cols: number;
+  readonly rows: number;
+  readonly layers: number;
+  readonly dx?: number;
+  readonly dy?: number;
+  readonly dz?: number;
+  readonly active: ReadonlySet<string>;
+  readonly skip: ReadonlySet<string>;
+}
+
+function readRepeatKeySet(
+  value: unknown,
+  field: string,
+  cols: number,
+  rows: number,
+): ReadonlySet<string> {
+  const out = new Set<string>();
+  if (value === undefined || value === null) {
+    return out;
+  }
+  if (!Array.isArray(value)) {
+    throw new Error(`Field "${field}" must be a list of [col, row], [col, row, layer], or integer indices.`);
+  }
+  for (let i = 0; i < value.length; i += 1) {
+    const entry = value[i];
+    if (typeof entry === "number" && Number.isInteger(entry) && entry >= 0) {
+      const layer = Math.floor(entry / (cols * rows));
+      const rem = entry % (cols * rows);
+      const row = Math.floor(rem / cols);
+      const col = rem % cols;
+      out.add(`${col},${row},${layer}`);
+    } else if (Array.isArray(entry) && entry.length >= 2 && entry.length <= 3) {
+      const col = Math.round(readNonNegative(entry[0], `${field}[${i}][0]`));
+      const row = Math.round(readNonNegative(entry[1], `${field}[${i}][1]`));
+      const layer = entry.length === 3 ? Math.round(readNonNegative(entry[2], `${field}[${i}][2]`)) : 0;
+      out.add(`${col},${row},${layer}`);
+    } else {
+      throw new Error(`Entry "${field}[${i}]" must be [col, row], [col, row, layer], or a non-negative integer index.`);
+    }
+  }
+  return out;
+}
+
+function readRepeatConfig(value: unknown, prefix: string): IsoRepeatConfig | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  if (!isRecord(value)) {
+    throw new Error(`Field "${prefix}.repeat" must be an object.`);
+  }
+  const cols = Math.round(readPositive(value.cols, `${prefix}.repeat.cols`, 1));
+  const rows = Math.round(readPositive(value.rows, `${prefix}.repeat.rows`, 1));
+  const layers = Math.round(readPositive(value.layers, `${prefix}.repeat.layers`, 1));
+  if (cols * rows * layers > MAX_ISO_REPEAT_TOTAL) {
+    throw new Error(`Field "${prefix}.repeat" exceeds maximum of ${MAX_ISO_REPEAT_TOTAL} clones.`);
+  }
+  return {
+    cols,
+    rows,
+    layers,
+    dx: value.dx !== undefined ? readNumber(value.dx, `${prefix}.repeat.dx`) : undefined,
+    dy: value.dy !== undefined ? readNumber(value.dy, `${prefix}.repeat.dy`) : undefined,
+    dz: value.dz !== undefined ? readNumber(value.dz, `${prefix}.repeat.dz`) : undefined,
+    active: readRepeatKeySet(value.active, `${prefix}.repeat.active`, cols, rows),
+    skip: readRepeatKeySet(value.skip, `${prefix}.repeat.skip`, cols, rows),
+  };
+}
+
+function expandRepeatPart(base: IsoPart, repeat: IsoRepeatConfig): IsoPart[] {
+  const b = partBounds(base);
+  const dx = repeat.dx ?? (b.w + 4);
+  const dy = repeat.dy ?? (b.d + 4);
+  const dz = repeat.dz ?? (b.h + 4);
+  const out: IsoPart[] = [];
+  let first = true;
+  for (let layer = 0; layer < repeat.layers; layer += 1) {
+    for (let row = 0; row < repeat.rows; row += 1) {
+      for (let col = 0; col < repeat.cols; col += 1) {
+        const key = `${col},${row},${layer}`;
+        if (repeat.skip.has(key)) {
+          continue;
+        }
+        const ox = col * dx;
+        const oy = row * dy;
+        const oz = layer * dz;
+        const id = base.id
+          ? (repeat.layers > 1 ? `${base.id}-${col}-${row}-${layer}` : `${base.id}-${col}-${row}`)
+          : undefined;
+        const state: IsoState = repeat.active.has(key) ? "on" : base.state;
+        const label = first ? base.label : undefined;
+        first = false;
+        if (base.kind === "box") {
+          out.push({
+            ...base,
+            id,
+            state,
+            label,
+            x: base.x + ox,
+            y: base.y + oy,
+            z: base.z + oz,
+            pivot: base.pivot ? [base.pivot[0] + ox, base.pivot[1] + oy, base.pivot[2] + oz] : undefined,
+          });
+        } else if (base.kind === "cylinder" || base.kind === "ring" || base.kind === "enclosure") {
+          out.push({ ...base, id, state, label, x: base.x + ox, y: base.y + oy, z: base.z + oz });
+        } else if (base.kind === "extrude") {
+          out.push({
+            ...base,
+            id,
+            state,
+            label,
+            z: base.z + oz,
+            points: base.points.map(([px, py]) => [px + ox, py + oy] as const),
+            holes: base.holes?.map((hole): IsoHole =>
+              hole.kind === "polygon"
+                ? { kind: "polygon", points: hole.points.map(([px, py]) => [px + ox, py + oy] as const) }
+                : { ...hole, x: hole.x + ox, y: hole.y + oy }),
+          });
+        } else {
+          out.push({
+            ...base,
+            id,
+            state,
+            label,
+            points: base.points.map(([px, py, pz]) => [px + ox, py + oy, pz + oz] as const),
+          });
+        }
+      }
+    }
+  }
+  return out;
+}
+
+function expandRepeatChild(base: IsoEnclosureChild, repeat: IsoRepeatConfig): IsoEnclosureChild[] {
+  const b = enclosureChildBounds(base, 0, 0, 0);
+  const dx = repeat.dx ?? (b.w + 4);
+  const dy = repeat.dy ?? (b.d + 4);
+  const dz = repeat.dz ?? (b.h + 4);
+  const out: IsoEnclosureChild[] = [];
+  let first = true;
+  for (let layer = 0; layer < repeat.layers; layer += 1) {
+    for (let row = 0; row < repeat.rows; row += 1) {
+      for (let col = 0; col < repeat.cols; col += 1) {
+        const key = `${col},${row},${layer}`;
+        if (repeat.skip.has(key)) {
+          continue;
+        }
+        const ox = col * dx;
+        const oy = row * dy;
+        const oz = layer * dz;
+        const id = base.id
+          ? (repeat.layers > 1 ? `${base.id}-${col}-${row}-${layer}` : `${base.id}-${col}-${row}`)
+          : undefined;
+        const state: IsoState = repeat.active.has(key) ? "on" : base.state;
+        const label = first ? base.label : undefined;
+        first = false;
+        if (base.kind === "rising") {
+          out.push({ ...base, id, state, label, x: base.x + ox, y: base.y + oy });
+        } else if (base.kind === "box" || base.kind === "cylinder") {
+          out.push({ ...base, id, state, label, x: base.x + ox, y: base.y + oy, z: base.z + oz });
+        } else {
+          out.push({
+            ...base,
+            id,
+            state,
+            label,
+            z: base.z + oz,
+            points: base.points.map(([px, py]) => [px + ox, py + oy] as const),
+            holes: base.holes?.map((hole): IsoHole =>
+              hole.kind === "polygon"
+                ? { kind: "polygon", points: hole.points.map(([px, py]) => [px + ox, py + oy] as const) }
+                : { ...hole, x: hole.x + ox, y: hole.y + oy }),
+          });
+        }
+      }
+    }
+  }
+  return out;
 }
 
 function readLabelSide(value: unknown, field: string): IsoLabelSide {
@@ -402,36 +1080,127 @@ function readWorldPoint(value: unknown, field: string): WorldPoint {
   ] as const;
 }
 
-function parseEnclosureChild(raw: unknown, prefix: string): IsoEnclosureChild {
+function parseEnclosureChild(raw: unknown, prefix: string): IsoEnclosureChild[] {
   if (!isRecord(raw)) {
     throw new Error(`Item "${prefix}" must be an object.`);
   }
   const type = (readOptionalString(raw.type, `${prefix}.type`) ?? "rising").toLowerCase();
   const id = readOptionalString(raw.id, `${prefix}.id`);
   const state = readState(raw.state, `${prefix}.state`);
+  const dashed = readOptionalBoolean(raw.dashed, `${prefix}.dashed`);
+  const ghost = readOptionalBoolean(raw.ghost, `${prefix}.ghost`);
   const label = readInlineLabel(raw.label, `${prefix}.label`);
-  const x = readNonNegative(raw.x, `${prefix}.x`, 0);
-  const y = readNonNegative(raw.y, `${prefix}.y`, 0);
-  const w = readPositive(raw.w, `${prefix}.w`);
-  const d = readPositive(raw.d, `${prefix}.d`);
-  const h = readPositive(raw.h, `${prefix}.h`);
-  const r = raw.r !== undefined ? readNonNegative(raw.r, `${prefix}.r`) : undefined;
+  const repeat = readRepeatConfig(raw.repeat, prefix);
 
+  let base: IsoEnclosureChild;
   if (type === "rising") {
+    const x = readNonNegative(raw.x, `${prefix}.x`, 0);
+    const y = readNonNegative(raw.y, `${prefix}.y`, 0);
+    const w = readPositive(raw.w, `${prefix}.w`);
+    const d = readPositive(raw.d, `${prefix}.d`);
+    const h = readPositive(raw.h, `${prefix}.h`);
+    const r = raw.r !== undefined ? readNonNegative(raw.r, `${prefix}.r`) : undefined;
     const defaultSink = state === "off" ? 1 : state === "partial" ? 0.5 : 0;
     const sinkRaw = readNumber(raw.sink, `${prefix}.sink`, defaultSink);
     const sink = Math.min(1, Math.max(0, sinkRaw));
     const groove = raw.groove === true;
-    return { kind: "rising", id, x, y, w, d, h, r, sink, state, groove, label };
-  }
-  if (type === "box" || type === "slab") {
+    base = {
+      kind: "rising",
+      id,
+      x,
+      y,
+      w,
+      d,
+      h,
+      r,
+      sink,
+      state,
+      dashed,
+      groove,
+      detail: readFaceDetail(raw.detail, prefix),
+      features: readFeatures(raw.features, prefix),
+      label,
+    };
+  } else if (type === "box" || type === "slab") {
+    const x = readNonNegative(raw.x, `${prefix}.x`, 0);
+    const y = readNonNegative(raw.y, `${prefix}.y`, 0);
     const z = readNonNegative(raw.z, `${prefix}.z`, 0);
-    return { kind: "box", id, x, y, z, w, d, h, r, state, label };
+    const w = readPositive(raw.w, `${prefix}.w`);
+    const d = readPositive(raw.d, `${prefix}.d`);
+    const h = readPositive(raw.h, `${prefix}.h`);
+    const r = raw.r !== undefined ? readNonNegative(raw.r, `${prefix}.r`) : undefined;
+    base = {
+      kind: "box",
+      id,
+      x,
+      y,
+      z,
+      w,
+      d,
+      h,
+      r,
+      state,
+      dashed,
+      ghost,
+      detail: readFaceDetail(raw.detail, prefix),
+      features: readFeatures(raw.features, prefix),
+      holes: readHoles(raw.holes, prefix),
+      label,
+    };
+  } else if (type === "cylinder" || type === "disk" || type === "database") {
+    const stack = Math.round(readPositive(raw.stack, `${prefix}.stack`, 1));
+    if (stack > MAX_ISO_STACK) {
+      throw new Error(`Field "${prefix}.stack" exceeds maximum of ${MAX_ISO_STACK}.`);
+    }
+    const rings = raw.rings !== undefined
+      ? Math.min(16, Math.max(0, Math.round(readNonNegative(raw.rings, `${prefix}.rings`))))
+      : 0;
+    const spokes = raw.spokes !== undefined
+      ? Math.min(32, Math.max(0, Math.round(readNonNegative(raw.spokes, `${prefix}.spokes`))))
+      : 0;
+    base = {
+      kind: "cylinder",
+      id,
+      x: readNumber(raw.x, `${prefix}.x`, 0),
+      y: readNumber(raw.y, `${prefix}.y`, 0),
+      z: readNonNegative(raw.z, `${prefix}.z`, 0),
+      radius: readPositive(raw.radius ?? raw.r, `${prefix}.radius`),
+      h: readPositive(raw.h, `${prefix}.h`),
+      axis: readAxis(raw.axis, `${prefix}.axis`, "z"),
+      stack,
+      gap: readNonNegative(raw.gap, `${prefix}.gap`, 3),
+      state,
+      dashed,
+      ghost,
+      ring: raw.ring === true,
+      rings,
+      spokes,
+      label,
+    };
+  } else if (type === "extrude" || type === "polygon") {
+    base = {
+      kind: "extrude",
+      id,
+      points: readGroundPoints(raw.points, `${prefix}.points`),
+      z: readNonNegative(raw.z, `${prefix}.z`, 0),
+      h: readPositive(raw.h, `${prefix}.h`),
+      state,
+      dashed,
+      ghost,
+      holes: readHoles(raw.holes, prefix),
+      features: readFeatures(raw.features, prefix),
+      label,
+    };
+  } else {
+    throw new Error(
+      `Unsupported enclosure item type "${type}" at "${prefix}". Expected: rising, box, cylinder, or extrude.`,
+    );
   }
-  throw new Error(`Unsupported enclosure item type "${type}" at "${prefix}". Expected: rising or box.`);
+
+  return repeat ? expandRepeatChild(base, repeat) : [base];
 }
 
-function parsePart(raw: unknown, index: number): IsoPart {
+function parsePart(raw: unknown, index: number): IsoPart[] {
   const prefix = `parts[${index}]`;
   if (!isRecord(raw)) {
     throw new Error(`Entry "${prefix}" must be an object.`);
@@ -439,10 +1208,18 @@ function parsePart(raw: unknown, index: number): IsoPart {
   const type = (readOptionalString(raw.type, `${prefix}.type`) ?? "box").toLowerCase();
   const id = readOptionalString(raw.id, `${prefix}.id`);
   const state = readState(raw.state, `${prefix}.state`);
+  const dashed = readOptionalBoolean(raw.dashed, `${prefix}.dashed`);
+  const ghost = readOptionalBoolean(raw.ghost, `${prefix}.ghost`);
   const label = readInlineLabel(raw.label, `${prefix}.label`);
+  const repeat = readRepeatConfig(raw.repeat, prefix);
 
+  let base: IsoPart;
   if (type === "box" || type === "slab") {
-    return {
+    const rx = raw.rx !== undefined ? readNumber(raw.rx, `${prefix}.rx`) : undefined;
+    const ry = raw.ry !== undefined ? readNumber(raw.ry, `${prefix}.ry`) : undefined;
+    const rz = raw.rz !== undefined ? readNumber(raw.rz, `${prefix}.rz`) : undefined;
+    const pivot = raw.pivot !== undefined ? readWorldPoint(raw.pivot, `${prefix}.pivot`) : undefined;
+    base = {
       kind: "box",
       id,
       x: readNumber(raw.x, `${prefix}.x`, 0),
@@ -452,18 +1229,30 @@ function parsePart(raw: unknown, index: number): IsoPart {
       d: readPositive(raw.d, `${prefix}.d`),
       h: readPositive(raw.h, `${prefix}.h`),
       r: raw.r !== undefined ? readNonNegative(raw.r, `${prefix}.r`) : undefined,
+      rx,
+      ry,
+      rz,
+      pivot,
       state,
+      dashed,
+      ghost,
       detail: readFaceDetail(raw.detail, prefix),
+      features: readFeatures(raw.features, prefix),
+      holes: readHoles(raw.holes, prefix),
       label,
     };
-  }
-
-  if (type === "cylinder" || type === "disk" || type === "database") {
+  } else if (type === "cylinder" || type === "disk" || type === "database") {
     const stack = Math.round(readPositive(raw.stack, `${prefix}.stack`, 1));
     if (stack > MAX_ISO_STACK) {
       throw new Error(`Field "${prefix}.stack" exceeds maximum of ${MAX_ISO_STACK}.`);
     }
-    return {
+    const rings = raw.rings !== undefined
+      ? Math.min(16, Math.max(0, Math.round(readNonNegative(raw.rings, `${prefix}.rings`))))
+      : 0;
+    const spokes = raw.spokes !== undefined
+      ? Math.min(32, Math.max(0, Math.round(readNonNegative(raw.spokes, `${prefix}.spokes`))))
+      : 0;
+    base = {
       kind: "cylinder",
       id,
       x: readNumber(raw.x, `${prefix}.x`, 0),
@@ -471,15 +1260,18 @@ function parsePart(raw: unknown, index: number): IsoPart {
       z: readNumber(raw.z, `${prefix}.z`, 0),
       radius: readPositive(raw.radius ?? raw.r, `${prefix}.radius`),
       h: readPositive(raw.h, `${prefix}.h`),
+      axis: readAxis(raw.axis, `${prefix}.axis`, "z"),
       stack,
       gap: readNonNegative(raw.gap, `${prefix}.gap`, 3),
       state,
+      dashed,
+      ghost,
       ring: raw.ring === true,
+      rings,
+      spokes,
       label,
     };
-  }
-
-  if (type === "enclosure" || type === "openbox" || type === "tray") {
+  } else if (type === "enclosure" || type === "openbox" || type === "tray") {
     const w = readPositive(raw.w, `${prefix}.w`);
     const d = readPositive(raw.d, `${prefix}.d`);
     const h = readPositive(raw.h, `${prefix}.h`);
@@ -495,8 +1287,11 @@ function parsePart(raw: unknown, index: number): IsoPart {
     if (!Array.isArray(rawItems)) {
       throw new Error(`Field "${prefix}.children" must be a list.`);
     }
-    const items = rawItems.map((item, childIdx) => parseEnclosureChild(item, `${prefix}.children[${childIdx}]`));
-    return {
+    const items: IsoEnclosureChild[] = [];
+    for (let childIdx = 0; childIdx < rawItems.length; childIdx += 1) {
+      items.push(...parseEnclosureChild(rawItems[childIdx], `${prefix}.children[${childIdx}]`));
+    }
+    base = {
       kind: "enclosure",
       id,
       x: readNumber(raw.x, `${prefix}.x`, 0),
@@ -508,25 +1303,73 @@ function parsePart(raw: unknown, index: number): IsoPart {
       wall,
       floor,
       state,
+      dashed,
+      ghost,
       detail: readFaceDetail(raw.detail, prefix),
+      features: readFeatures(raw.features, prefix),
       items,
       label,
     };
-  }
-
-  if (type === "extrude" || type === "polygon") {
-    return {
+  } else if (type === "extrude" || type === "polygon") {
+    base = {
       kind: "extrude",
       id,
       points: readGroundPoints(raw.points, `${prefix}.points`),
       z: readNumber(raw.z, `${prefix}.z`, 0),
       h: readPositive(raw.h, `${prefix}.h`),
       state,
+      dashed,
+      ghost,
+      holes: readHoles(raw.holes, prefix),
+      features: readFeatures(raw.features, prefix),
       label,
     };
+  } else if (type === "ring" || type === "circle") {
+    const spokes = raw.spokes !== undefined
+      ? Math.min(32, Math.max(0, Math.round(readNonNegative(raw.spokes, `${prefix}.spokes`))))
+      : 0;
+    const segments = raw.segments !== undefined
+      ? Math.min(64, Math.max(8, Math.round(readPositive(raw.segments, `${prefix}.segments`))))
+      : 32;
+    base = {
+      kind: "ring",
+      id,
+      plane: readAxis(raw.plane ?? raw.axis, `${prefix}.plane`, "z"),
+      x: readNumber(raw.x, `${prefix}.x`, 0),
+      y: readNumber(raw.y, `${prefix}.y`, 0),
+      z: readNumber(raw.z, `${prefix}.z`, 0),
+      radius: readPositive(raw.radius ?? raw.r, `${prefix}.radius`),
+      rings: readFeatureRings(raw.rings, `${prefix}.rings`),
+      spokes,
+      segments,
+      fill: readFeatureFill(raw.fill, `${prefix}.fill`, "none"),
+      state,
+      dashed: dashed === true,
+      label,
+    };
+  } else if (type === "line" || type === "polyline") {
+    if (!Array.isArray(raw.points) || raw.points.length < 2) {
+      throw new Error(`Field "${prefix}.points" must contain at least 2 points.`);
+    }
+    if (raw.points.length > MAX_ISO_POLYLINE_POINTS) {
+      throw new Error(`Field "${prefix}.points" exceeds maximum of ${MAX_ISO_POLYLINE_POINTS} points.`);
+    }
+    base = {
+      kind: "line",
+      id,
+      points: raw.points.map((pt, ptIdx) => readWorldPoint(pt, `${prefix}.points[${ptIdx}]`)),
+      close: raw.close === true,
+      state,
+      dashed: dashed === true,
+      label,
+    };
+  } else {
+    throw new Error(
+      `Unsupported part type "${type}" at "${prefix}". Expected: box, cylinder, enclosure, extrude, ring, or line.`,
+    );
   }
 
-  throw new Error(`Unsupported part type "${type}" at "${prefix}". Expected: box, cylinder, enclosure, or extrude.`);
+  return repeat ? expandRepeatPart(base, repeat) : [base];
 }
 
 function parseLayersShorthand(raw: unknown, root: Record<string, unknown>): IsoBoxPart[] {
@@ -609,7 +1452,11 @@ function parseLayersShorthand(raw: unknown, root: Record<string, unknown>): IsoB
       h,
       r,
       state: readState(entry.state, `${prefix}.state`),
+      dashed: readOptionalBoolean(entry.dashed, `${prefix}.dashed`),
+      ghost: readOptionalBoolean(entry.ghost, `${prefix}.ghost`),
       detail: readFaceDetail(entry.detail, prefix),
+      features: readFeatures(entry.features, prefix),
+      holes: readHoles(entry.holes, prefix),
       label: inlineLabel,
     });
     currentZ += h + gap;
@@ -624,6 +1471,7 @@ function parseCable(raw: unknown, index: number): IsoCable {
     throw new Error(`Entry "${prefix}" must be an object.`);
   }
   const state = readState(raw.state, `${prefix}.state`);
+  const dashed = readOptionalBoolean(raw.dashed, `${prefix}.dashed`);
   const from = readOptionalString(raw.from, `${prefix}.from`);
   const to = readOptionalString(raw.to, `${prefix}.to`);
   if (raw.points !== undefined) {
@@ -634,11 +1482,11 @@ function parseCable(raw: unknown, index: number): IsoCable {
       throw new Error(`Field "${prefix}.points" exceeds maximum of ${MAX_ISO_POLYLINE_POINTS} points.`);
     }
     const points = raw.points.map((pt, ptIdx) => readWorldPoint(pt, `${prefix}.points[${ptIdx}]`));
-    return { points, state };
+    return { points, state, dashed };
   }
   if (from && to) {
     const z = raw.z !== undefined ? readNumber(raw.z, `${prefix}.z`) : undefined;
-    return { from, to, z, state };
+    return { from, to, z, state, dashed };
   }
   throw new Error(`Cable "${prefix}" must specify either "points" or both "from" and "to".`);
 }
@@ -685,6 +1533,19 @@ export function parseIsoSpec(source: string): IsoSpec {
   }
 
   const title = readOptionalString(parsed.title, "title");
+  let view: IsoViewAngle = 0;
+  if (parsed.view !== undefined && parsed.view !== null && parsed.rotate !== undefined && parsed.rotate !== null) {
+    const v1 = readView(parsed.view, "view");
+    const v2 = readView(parsed.rotate, "rotate");
+    if (v1 !== v2) {
+      throw new Error(`Conflicting "view" (${v1}) and "rotate" (${v2}) values.`);
+    }
+    view = v1;
+  } else if (parsed.view !== undefined && parsed.view !== null) {
+    view = readView(parsed.view, "view");
+  } else if (parsed.rotate !== undefined && parsed.rotate !== null) {
+    view = readView(parsed.rotate, "rotate");
+  }
   let width: IsoWidth;
   if (parsed.width === undefined || parsed.width === null) {
     width = "auto";
@@ -709,7 +1570,7 @@ export function parseIsoSpec(source: string): IsoSpec {
       throw new Error('Field "parts" must be a list.');
     }
     for (let i = 0; i < parsed.parts.length; i += 1) {
-      parts.push(parsePart(parsed.parts[i], i));
+      parts.push(...parsePart(parsed.parts[i], i));
     }
   }
 
@@ -724,7 +1585,11 @@ export function parseIsoSpec(source: string): IsoSpec {
     if (part.kind === "cylinder") {
       expandedCount += part.stack;
     } else if (part.kind === "enclosure") {
-      expandedCount += 1 + part.items.length;
+      let childCount = 0;
+      for (const child of part.items) {
+        childCount += child.kind === "cylinder" ? child.stack : 1;
+      }
+      expandedCount += 1 + childCount;
     } else {
       expandedCount += 1;
     }
@@ -774,16 +1639,20 @@ export function parseIsoSpec(source: string): IsoSpec {
     throw new Error(`Isometric diagram exceeds maximum of ${MAX_ISO_LABELS} labels.`);
   }
 
-  return { title, width, pad, parts, cables, labels };
+  return { title, view, width, pad, parts, cables, labels };
 }
 
-function extrudeBounds(part: IsoExtrudePart): IsoBox {
+function isOrientedBox(box: IsoBoxPart): boolean {
+  return Boolean((box.rx && box.rx !== 0) || (box.ry && box.ry !== 0) || (box.rz && box.rz !== 0));
+}
+
+function extrudeBoundsFromPoints(points: readonly GroundPoint[], z: number, h: number): IsoBox {
   let minX = Infinity;
   let maxX = -Infinity;
   let minY = Infinity;
   let maxY = -Infinity;
-  for (let i = 0; i < part.points.length; i += 1) {
-    const [px, py] = part.points[i];
+  for (let i = 0; i < points.length; i += 1) {
+    const [px, py] = points[i];
     if (px < minX) {
       minX = px;
     }
@@ -800,40 +1669,278 @@ function extrudeBounds(part: IsoExtrudePart): IsoBox {
   return {
     x: minX,
     y: minY,
-    z: part.z,
+    z,
     w: Math.max(1, maxX - minX),
     d: Math.max(1, maxY - minY),
-    h: part.h,
+    h,
   };
 }
 
+function cylinderPartBounds(
+  x: number,
+  y: number,
+  z: number,
+  radius: number,
+  h: number,
+  axis: IsoAxis,
+  stack: number,
+  gap: number,
+): IsoBox {
+  const totalLen = stack * h + (stack - 1) * gap;
+  return cylinderBounds({ x, y, z, radius, h: totalLen, axis });
+}
+
+function enclosureChildBounds(
+  child: IsoEnclosureChild,
+  ix: number,
+  iy: number,
+  iz: number,
+  raisedEnvelope = false,
+): IsoBox {
+  if (child.kind === "rising") {
+    const h = raisedEnvelope ? child.h : Math.max(1, child.h * (1 - child.sink));
+    return { x: ix + child.x, y: iy + child.y, z: iz, w: child.w, d: child.d, h };
+  }
+  if (child.kind === "box") {
+    return { x: ix + child.x, y: iy + child.y, z: iz + child.z, w: child.w, d: child.d, h: child.h };
+  }
+  if (child.kind === "cylinder") {
+    return cylinderPartBounds(
+      ix + child.x,
+      iy + child.y,
+      iz + child.z,
+      child.radius,
+      child.h,
+      child.axis,
+      child.stack,
+      child.gap,
+    );
+  }
+  const translated = child.points.map(([px, py]) => [ix + px, iy + py] as const);
+  return extrudeBoundsFromPoints(translated, iz + child.z, child.h);
+}
+
 function partBounds(part: IsoPart): IsoBox {
-  if (part.kind === "box" || part.kind === "enclosure") {
+  if (part.kind === "box") {
+    if (isOrientedBox(part)) {
+      return orientedBoxBounds({
+        x: part.x,
+        y: part.y,
+        z: part.z,
+        w: part.w,
+        d: part.d,
+        h: part.h,
+        rx: part.rx,
+        ry: part.ry,
+        rz: part.rz,
+        pivot: part.pivot,
+      });
+    }
+    return { x: part.x, y: part.y, z: part.z, w: part.w, d: part.d, h: part.h };
+  }
+  if (part.kind === "enclosure") {
     return { x: part.x, y: part.y, z: part.z, w: part.w, d: part.d, h: part.h };
   }
   if (part.kind === "cylinder") {
-    const totalH = part.stack * part.h + (part.stack - 1) * part.gap;
+    return cylinderPartBounds(part.x, part.y, part.z, part.radius, part.h, part.axis, part.stack, part.gap);
+  }
+  if (part.kind === "extrude") {
+    return extrudeBoundsFromPoints(part.points, part.z, part.h);
+  }
+  if (part.kind === "ring") {
+    return ringBounds(part.plane, [part.x, part.y, part.z], part.radius);
+  }
+  return polylineBounds(part.points);
+}
+
+function rotateFaceDetail(detail: IsoFaceDetail | undefined, view: IsoViewAngle): IsoFaceDetail | undefined {
+  if (!detail || view === 0) {
+    return detail;
+  }
+  return {
+    vents: detail.vents?.map((face) => rotVerticalFace(face, view)),
+    ventCount: detail.ventCount,
+    panel: detail.panel?.map((face) => rotVerticalFace(face, view)),
+    light: detail.light
+      ? { sides: detail.light.sides.map((face) => rotVerticalFace(face, view)), state: detail.light.state }
+      : undefined,
+  };
+}
+
+function rotateEnclosureChildForView(
+  child: IsoEnclosureChild,
+  iw: number,
+  id: number,
+  view: IsoViewAngle,
+): IsoEnclosureChild {
+  if (view === 0) {
+    return child;
+  }
+  if (child.kind === "rising") {
+    const rb = rotLocalBox2D(child.x, child.y, child.w, child.d, iw, id, view);
     return {
-      x: part.x - part.radius,
-      y: part.y - part.radius,
-      z: part.z,
-      w: 2 * part.radius,
-      d: 2 * part.radius,
-      h: totalH,
+      ...child,
+      x: rb.x,
+      y: rb.y,
+      w: rb.w,
+      d: rb.d,
+      detail: rotateFaceDetail(child.detail, view),
+      features: child.features?.map((f) => rotFeatureForView(f, view)),
     };
   }
-  return extrudeBounds(part);
+  if (child.kind === "box") {
+    const rb = rotLocalBox2D(child.x, child.y, child.w, child.d, iw, id, view);
+    return {
+      ...child,
+      x: rb.x,
+      y: rb.y,
+      w: rb.w,
+      d: rb.d,
+      detail: rotateFaceDetail(child.detail, view),
+      features: child.features?.map((f) => rotFeatureForView(f, view)),
+      holes: child.holes?.map((h) => rotHoleLocal(h, child.w, child.d, view)),
+    };
+  }
+  if (child.kind === "cylinder") {
+    const totalLen = child.stack * child.h + (child.stack - 1) * child.gap;
+    if (child.axis === "z") {
+      const [nx, ny] = rotLocalPoint2D(child.x, child.y, iw, id, view);
+      return { ...child, x: nx, y: ny };
+    }
+    const [x0, y0] = rotLocalPoint2D(child.x, child.y, iw, id, view);
+    const [x1, y1] = rotLocalPoint2D(
+      child.axis === "x" ? child.x + totalLen : child.x,
+      child.axis === "y" ? child.y + totalLen : child.y,
+      iw,
+      id,
+      view,
+    );
+    const newAxis: IsoAxis = Math.abs(x1 - x0) >= Math.abs(y1 - y0) ? "x" : "y";
+    return {
+      ...child,
+      x: Math.min(x0, x1),
+      y: Math.min(y0, y1),
+      axis: newAxis,
+    };
+  }
+  return {
+    ...child,
+    points: child.points.map(([px, py]) => rotLocalPoint2D(px, py, iw, id, view)),
+    holes: child.holes?.map((hole) => rotHoleLocal(hole, iw, id, view)),
+    features: child.features?.map((f) => rotFeatureForView(f, view)),
+  };
 }
 
-function paintFaces(faces: IsoFaces, extra = ""): string {
-  return `<path class="left" d="${faces.left}"/><path class="right" d="${faces.right}"/><path class="edges" d="${faces.edges}"/><path class="top" d="${faces.top}"/>${extra}`;
+function rotatePartForView(part: IsoPart, view: IsoViewAngle): IsoPart {
+  if (view === 0) {
+    return part;
+  }
+  if (part.kind === "box") {
+    if (isOrientedBox(part)) {
+      const pivot: WorldPoint = part.pivot ?? [part.x + part.w * 0.5, part.y + part.d * 0.5, part.z];
+      const newPivot = rotPoint3D(pivot, view);
+      return {
+        ...part,
+        x: newPivot[0] + (part.x - pivot[0]),
+        y: newPivot[1] + (part.y - pivot[1]),
+        rz: (part.rz ?? 0) - view,
+        pivot: newPivot,
+      };
+    }
+    const rb = rotBox2D(part.x, part.y, part.w, part.d, view);
+    return {
+      ...part,
+      x: rb.x,
+      y: rb.y,
+      w: rb.w,
+      d: rb.d,
+      detail: rotateFaceDetail(part.detail, view),
+      features: part.features?.map((f) => rotFeatureForView(f, view)),
+      holes: part.holes?.map((h) => rotHoleLocal(h, part.w, part.d, view)),
+    };
+  }
+  if (part.kind === "enclosure") {
+    const rb = rotBox2D(part.x, part.y, part.w, part.d, view);
+    const iw = part.w - 2 * part.wall;
+    const id = part.d - 2 * part.wall;
+    return {
+      ...part,
+      x: rb.x,
+      y: rb.y,
+      w: rb.w,
+      d: rb.d,
+      detail: rotateFaceDetail(part.detail, view),
+      features: part.features?.map((f) => rotFeatureForView(f, view)),
+      items: part.items.map((child) => rotateEnclosureChildForView(child, iw, id, view)),
+    };
+  }
+  if (part.kind === "cylinder") {
+    const totalLen = part.stack * part.h + (part.stack - 1) * part.gap;
+    const rot = rotCylinderOriginAndAxis(part.x, part.y, part.z, totalLen, part.axis, view);
+    return { ...part, x: rot.x, y: rot.y, z: rot.z, axis: rot.axis };
+  }
+  if (part.kind === "extrude") {
+    return {
+      ...part,
+      points: part.points.map(([px, py]) => rotPoint2D(px, py, view)),
+      holes: part.holes?.map((h) => rotHoleWorld(h, view)),
+      features: part.features?.map((f) => rotFeatureForView(f, view)),
+    };
+  }
+  if (part.kind === "ring") {
+    const [nx, ny] = rotPoint2D(part.x, part.y, view);
+    return { ...part, x: nx, y: ny, plane: rotPlane(part.plane, view) };
+  }
+  return {
+    ...part,
+    points: part.points.map((pt) => rotPoint3D(pt, view)),
+  };
 }
 
-function wrapStateGroup(state: IsoState, body: string): string {
-  if (state === "normal") {
+function rotateSpecForView(spec: IsoSpec): IsoSpec {
+  if (spec.view === 0) {
+    return spec;
+  }
+  return {
+    ...spec,
+    parts: spec.parts.map((part) => rotatePartForView(part, spec.view)),
+    cables: spec.cables.map((cable) =>
+      cable.points ? { ...cable, points: cable.points.map((pt) => rotPoint3D(pt, spec.view)) } : cable),
+    labels: spec.labels.map((label) =>
+      label.anchor ? { ...label, anchor: rotPoint3D(label.anchor, spec.view) } : label),
+  };
+}
+
+function paintFaces(faces: IsoFaces, extra = "", evenOddTop = false, beforeTop = ""): string {
+  const left = faces.left ? `<path class="left" d="${faces.left}"/>` : "";
+  const right = faces.right ? `<path class="right" d="${faces.right}"/>` : "";
+  const edges = faces.edges ? `<path class="edges" d="${faces.edges}"/>` : "";
+  const top = faces.top
+    ? `<path class="top"${evenOddTop ? ' fill-rule="evenodd"' : ""} d="${faces.top}"/>`
+    : "";
+  return `${left}${right}${edges}${beforeTop}${top}${extra}`;
+}
+
+function wrapPartGroup(
+  state: IsoState,
+  dashed: boolean | undefined,
+  ghost: boolean | undefined,
+  body: string,
+): string {
+  const classes: string[] = [];
+  if (state !== "normal") {
+    classes.push(state);
+  }
+  if (dashed) {
+    classes.push("dashed");
+  }
+  if (ghost) {
+    classes.push("ghost");
+  }
+  if (classes.length === 0) {
     return `<g>${body}</g>`;
   }
-  return `<g class="${state}">${body}</g>`;
+  return `<g class="${classes.join(" ")}">${body}</g>`;
 }
 
 function renderBoxFaceDetail(k: IsoProjection, box: IsoBox, detail: IsoFaceDetail): string {
@@ -861,7 +1968,7 @@ function renderBoxFaceDetail(k: IsoProjection, box: IsoBox, detail: IsoFaceDetai
       [sideX, y0, za],
     ]);
 
-  const hasFrontVents = (detail.vents === "front" || detail.vents === "both") && w >= 28 && h >= 10;
+  const hasFrontVents = Boolean(detail.vents?.includes("front") && w >= 28 && h >= 10);
   const frontVentStartX = x + Math.round(w * 0.45);
   if (hasFrontVents) {
     const endX = x + w - 8;
@@ -873,46 +1980,59 @@ function renderBoxFaceDetail(k: IsoProjection, box: IsoBox, detail: IsoFaceDetai
         etch += k.seg(k.iso(vx, frontY, zLow), k.iso(vx, frontY, zHigh));
       }
     } else {
-      const step = Math.max(4, Math.round((endX - frontVentStartX) / Math.min(14, Math.max(4, Math.floor((endX - frontVentStartX) / 5)))));
+      const step = Math.max(
+        4,
+        Math.round((endX - frontVentStartX) / Math.min(14, Math.max(4, Math.floor((endX - frontVentStartX) / 5)))),
+      );
       for (let vx = frontVentStartX; vx <= endX; vx += step) {
         etch += k.seg(k.iso(vx, frontY, zLow), k.iso(vx, frontY, zHigh));
       }
     }
   }
-  const hasSideVents = (detail.vents === "side" || detail.vents === "both") && d >= 36 && h >= 10;
+  const hasSideVents = Boolean(detail.vents?.includes("right") && d >= 36 && h >= 10);
   const sideVentStartY = y + Math.round(d * 0.45);
   if (hasSideVents) {
     const endY = y + d - 8;
-    const step = Math.max(4, Math.round((endY - sideVentStartY) / Math.min(14, Math.max(4, Math.floor((endY - sideVentStartY) / 5)))));
+    const step = Math.max(
+      4,
+      Math.round((endY - sideVentStartY) / Math.min(14, Math.max(4, Math.floor((endY - sideVentStartY) / 5)))),
+    );
     for (let vy = sideVentStartY; vy <= endY; vy += step) {
       etch += k.seg(k.iso(sideX, vy, zLow), k.iso(sideX, vy, zHigh));
     }
   }
 
-  const hasLight = Boolean(detail.light && w >= 16 && h >= 8);
+  const hasFrontLight = Boolean(detail.light?.sides.includes("front") && w >= 16 && h >= 8);
   const lightX0 = x + Math.min(10, Math.max(4, Math.round(w * 0.06)));
   const lightSize = Math.min(4, Math.max(2.5, Math.round(h * 0.2)));
-  if (hasLight) {
+  if (hasFrontLight && detail.light) {
     const lz0 = z + (h - lightSize) * 0.5;
-    const lightClass = detail.light === "on" ? "light" : "light-off";
+    const lightClass = detail.light.state === "on" ? "light" : "light-off";
     extra += `<path class="${lightClass}" d="${frontRect(lightX0, lightX0 + lightSize, lz0, lz0 + lightSize)}"/>`;
+  }
+  const hasSideLight = Boolean(detail.light?.sides.includes("right") && d >= 16 && h >= 8);
+  const lightY0 = y + Math.min(10, Math.max(4, Math.round(d * 0.06)));
+  if (hasSideLight && detail.light) {
+    const lz0 = z + (h - lightSize) * 0.5;
+    const lightClass = detail.light.state === "on" ? "light" : "light-off";
+    extra += `<path class="${lightClass}" d="${sideRect(lightY0, lightY0 + lightSize, lz0, lz0 + lightSize)}"/>`;
   }
 
   // Size front and side panels to fill the available slot clear of any status light and vent bank.
-  if (detail.panel === "front" || detail.panel === "both") {
+  if (detail.panel?.includes("front")) {
     if (w >= 26 && h >= 10) {
       const insetX = Math.min(14, Math.max(6, Math.round(w * 0.1)));
-      const px0 = hasLight ? Math.max(x + insetX, Math.ceil(lightX0 + lightSize + 4)) : x + insetX;
+      const px0 = hasFrontLight ? Math.max(x + insetX, Math.ceil(lightX0 + lightSize + 4)) : x + insetX;
       const px1 = hasFrontVents ? frontVentStartX - 5 : x + w - insetX;
       if (px1 >= px0 + 6) {
         etch += frontRect(px0, px1, zLow, zHigh);
       }
     }
   }
-  if (detail.panel === "side" || detail.panel === "both") {
+  if (detail.panel?.includes("right")) {
     if (d >= 26 && h >= 10) {
       const insetY = Math.min(14, Math.max(6, Math.round(d * 0.1)));
-      const py0 = y + insetY;
+      const py0 = hasSideLight ? Math.max(y + insetY, Math.ceil(lightY0 + lightSize + 4)) : y + insetY;
       const py1 = hasSideVents ? sideVentStartY - 5 : y + d - insetY;
       if (py1 >= py0 + 6) {
         etch += sideRect(py0, py1, zLow, zHigh);
@@ -921,6 +2041,15 @@ function renderBoxFaceDetail(k: IsoProjection, box: IsoBox, detail: IsoFaceDetai
   }
 
   return `${etch ? `<path class="etch" d="${etch}"/>` : ""}${extra}`;
+}
+
+function translateLocalHoles(holes: readonly IsoHole[], dx: number, dy: number): IsoHole[] {
+  return holes.map((hole): IsoHole => {
+    if (hole.kind === "polygon") {
+      return { kind: "polygon", points: hole.points.map(([px, py]) => [px + dx, py + dy] as const) };
+    }
+    return { ...hole, x: hole.x + dx, y: hole.y + dy };
+  });
 }
 
 interface ResolvedLabel {
@@ -934,7 +2063,8 @@ interface ResolvedLabel {
 /**
  * Renders a parsed isometric spec to a compact, deterministic, theme-aware `<svg class="iso">`.
  */
-export function renderIsoSvg(spec: IsoSpec, scopeId = "iso"): string {
+export function renderIsoSvg(inputSpec: IsoSpec, scopeId = "iso"): string {
+  const spec = rotateSpecForView(inputSpec);
   const boundsById = new Map<string, IsoBox>();
   const fitBoxes: IsoBox[] = [];
   interface SolidFootprint {
@@ -958,18 +2088,9 @@ export function renderIsoSvg(spec: IsoSpec, scopeId = "iso"): string {
       const iz = part.z + part.floor;
       for (let j = 0; j < part.items.length; j += 1) {
         const child = part.items[j];
-        const childZ = child.kind === "rising" ? iz : iz + child.z;
-        const effectiveH = child.kind === "rising" ? child.h * (1 - child.sink) : child.h;
-        const childBounds: IsoBox = {
-          x: ix + child.x,
-          y: iy + child.y,
-          z: childZ,
-          w: child.w,
-          d: child.d,
-          h: Math.max(1, effectiveH),
-        };
+        const childBounds = enclosureChildBounds(child, ix, iy, iz, false);
         // Include raised envelope in fitBoxes so rising items never clip the top of the viewBox.
-        fitBoxes.push({ ...childBounds, h: child.h });
+        fitBoxes.push(enclosureChildBounds(child, ix, iy, iz, true));
         if (child.id) {
           boundsById.set(child.id, childBounds);
           childIds.add(child.id);
@@ -1005,12 +2126,7 @@ export function renderIsoSvg(spec: IsoSpec, scopeId = "iso"): string {
       const iz = part.z + part.floor;
       for (const child of part.items) {
         if (child.label) {
-          const childZ = child.kind === "rising" ? iz : iz + child.z;
-          const effH = child.kind === "rising" ? child.h * (1 - child.sink) : child.h;
-          pushInlineLabel(
-            { x: ix + child.x, y: iy + child.y, z: childZ, w: child.w, d: child.d, h: effH },
-            child.label,
-          );
+          pushInlineLabel(enclosureChildBounds(child, ix, iy, iz, false), child.label);
         }
       }
     }
@@ -1042,6 +2158,7 @@ export function renderIsoSvg(spec: IsoSpec, scopeId = "iso"): string {
   interface ResolvedCable {
     readonly points: readonly WorldPoint[];
     readonly state: IsoState;
+    readonly dashed?: boolean;
   }
   const sideLabelRays = resolvedLabels
     .filter((label) => label.placement === "side")
@@ -1279,7 +2396,7 @@ export function renderIsoSvg(spec: IsoSpec, scopeId = "iso"): string {
       const [wx, wy, wz] = worldPts[p];
       fitBoxes.push({ x: wx, y: wy, z: wz, w: 0, d: 0, h: 0 });
     }
-    resolvedCables.push({ points: worldPts, state: cable.state });
+    resolvedCables.push({ points: worldPts, state: cable.state, dashed: cable.dashed });
   }
   for (let i = 0; i < resolvedLabels.length; i += 1) {
     const [ax, ay, az] = resolvedLabels[i].anchor;
@@ -1850,9 +2967,48 @@ export function renderIsoSvg(spec: IsoSpec, scopeId = "iso"): string {
     const cable = resolvedCables[i];
     const screenPts = cable.points.map(([x, y, z]) => k.iso(x, y, z));
     const d = k.pathOf(screenPts, false);
-    const cableClass = cable.state === "normal" ? "cable" : `cable ${cable.state}`;
-    cableMarkup.push(`<path class="${cableClass}" d="${d}"/>`);
+    const cableClasses = ["cable"];
+    if (cable.state !== "normal") {
+      cableClasses.push(cable.state);
+    }
+    if (cable.dashed) {
+      cableClasses.push("dashed");
+    }
+    cableMarkup.push(`<path class="${cableClasses.join(" ")}" d="${d}"/>`);
   }
+
+  const renderCylinderSolid = (
+    x: number,
+    y: number,
+    z: number,
+    radius: number,
+    h: number,
+    axis: IsoAxis,
+    stack: number,
+    gap: number,
+    ring: boolean,
+    rings: number,
+    spokes: number,
+  ): string => {
+    let out = "";
+    for (let layer = 0; layer < stack; layer += 1) {
+      const offset = layer * (h + gap);
+      const lx = axis === "x" ? x + offset : x;
+      const ly = axis === "y" ? y + offset : y;
+      const lz = axis === "z" ? z + offset : z;
+      const faces = k.cylinder({ x: lx, y: ly, z: lz, radius, h, axis });
+      out += paintFaces(faces);
+    }
+    const endOffset = stack * h + (stack - 1) * gap;
+    const capCenter: WorldPoint = axis === "x"
+      ? [x + endOffset, y, z]
+      : axis === "y"
+        ? [x, y + endOffset, z]
+        : [x, y, z + endOffset];
+    const ringCount = rings > 0 ? rings : ring ? 1 : 0;
+    out += renderCylinderCapDetail(k, capCenter, axis, radius, ringCount, spokes);
+    return out;
+  };
 
   // 2. Depth-sort top-level parts back-to-front.
   const sortedParts = depthSort(spec.parts, partBounds);
@@ -1862,30 +3018,135 @@ export function renderIsoSvg(spec: IsoSpec, scopeId = "iso"): string {
     const part = sortedParts[i];
 
     if (part.kind === "box") {
-      const faces = k.slab(part);
+      if (isOrientedBox(part)) {
+        const oriented = k.orientedBox({
+          x: part.x,
+          y: part.y,
+          z: part.z,
+          w: part.w,
+          d: part.d,
+          h: part.h,
+          rx: part.rx,
+          ry: part.ry,
+          rz: part.rz,
+          pivot: part.pivot,
+        });
+        const featuresMarkup = part.features
+          ? renderFaceFeatures(
+            k,
+            oriented.mapFace,
+            oriented.visibleFaces,
+            part,
+            part.features,
+          )
+          : "";
+        bodyMarkup.push(wrapPartGroup(part.state, part.dashed, part.ghost, paintFaces(oriented.faces, featuresMarkup)));
+        continue;
+      }
+
       const detail = part.detail ? renderBoxFaceDetail(k, part, part.detail) : "";
-      bodyMarkup.push(wrapStateGroup(part.state, paintFaces(faces, detail)));
+      const featuresMarkup = part.features
+        ? renderFaceFeatures(
+          k,
+          axisBoxFaceMapper(part),
+          AXIS_VISIBLE_FACES,
+          part,
+          part.features,
+        )
+        : "";
+      if (part.holes && part.holes.length > 0) {
+        const worldHoles = translateLocalHoles(part.holes, part.x, part.y);
+        const result = k.slabWithHoles(part, worldHoles);
+        const holeWallsMarkup = renderHoleWalls(result.holeWalls, nextClipId, defs);
+        bodyMarkup.push(
+          wrapPartGroup(
+            part.state,
+            part.dashed,
+            part.ghost,
+            paintFaces(result.faces, `${detail}${featuresMarkup}`, true, holeWallsMarkup),
+          ),
+        );
+      } else {
+        const faces = k.slab(part);
+        bodyMarkup.push(
+          wrapPartGroup(part.state, part.dashed, part.ghost, paintFaces(faces, `${detail}${featuresMarkup}`)),
+        );
+      }
       continue;
     }
 
     if (part.kind === "cylinder") {
-      let cylinders = "";
-      for (let layer = 0; layer < part.stack; layer += 1) {
-        const z = part.z + layer * (part.h + part.gap);
-        const faces = k.cylinder({ x: part.x, y: part.y, z, radius: part.radius, h: part.h });
-        cylinders += paintFaces(faces);
-      }
-      if (part.ring) {
-        const topZ = part.z + part.stack * part.h + (part.stack - 1) * part.gap;
-        cylinders += `<path class="etch" d="${k.ring("z", [part.x, part.y, topZ], part.radius * 0.62)}"/>`;
-      }
-      bodyMarkup.push(wrapStateGroup(part.state, cylinders));
+      const cylinders = renderCylinderSolid(
+        part.x,
+        part.y,
+        part.z,
+        part.radius,
+        part.h,
+        part.axis,
+        part.stack,
+        part.gap,
+        part.ring,
+        part.rings,
+        part.spokes,
+      );
+      bodyMarkup.push(wrapPartGroup(part.state, part.dashed, part.ghost, cylinders));
       continue;
     }
 
     if (part.kind === "extrude") {
-      const faces = k.extrude(part.points, part.z, part.h);
-      bodyMarkup.push(wrapStateGroup(part.state, paintFaces(faces)));
+      const bounds = extrudeBoundsFromPoints(part.points, part.z, part.h);
+      const featuresMarkup = part.features
+        ? renderFaceFeatures(
+          k,
+          axisBoxFaceMapper(bounds),
+          TOP_ONLY_VISIBLE_FACES,
+          bounds,
+          part.features,
+        )
+        : "";
+      if (part.holes && part.holes.length > 0) {
+        const result = k.extrudeWithHoles(part.points, part.z, part.h, part.holes);
+        const holeWallsMarkup = renderHoleWalls(result.holeWalls, nextClipId, defs);
+        bodyMarkup.push(
+          wrapPartGroup(
+            part.state,
+            part.dashed,
+            part.ghost,
+            paintFaces(result.faces, featuresMarkup, true, holeWallsMarkup),
+          ),
+        );
+      } else {
+        const faces = k.extrude(part.points, part.z, part.h);
+        bodyMarkup.push(wrapPartGroup(part.state, part.dashed, part.ghost, paintFaces(faces, featuresMarkup)));
+      }
+      continue;
+    }
+
+    if (part.kind === "ring") {
+      const ringMarkup = renderRing3D(
+        k,
+        part.plane,
+        [part.x, part.y, part.z],
+        part.radius,
+        part.rings,
+        part.spokes,
+        part.segments,
+        part.fill,
+        part.state,
+        part.dashed,
+      );
+      bodyMarkup.push(wrapPartGroup(part.state, false, false, ringMarkup));
+      continue;
+    }
+
+    if (part.kind === "line") {
+      const screenPts = part.points.map(([x, y, z]) => k.iso(x, y, z));
+      const d = k.pathOf(screenPts, part.close);
+      const classes = [part.state === "on" ? "accent-stroke" : "etch-strong"];
+      if (part.dashed) {
+        classes.push("dashed");
+      }
+      bodyMarkup.push(wrapPartGroup(part.state, false, false, `<path class="${classes.join(" ")}" d="${d}"/>`));
       continue;
     }
 
@@ -1906,14 +3167,17 @@ export function renderIsoSvg(spec: IsoSpec, scopeId = "iso"): string {
     defs.push(`<clipPath id="${cavityId}"><path d="${box.rim}"/></clipPath>`);
 
     const outerDetail = part.detail ? renderBoxFaceDetail(k, part, part.detail) : "";
-    const sortedChildren = depthSort(part.items, (child) => ({
-      x: box.inside.x + child.x,
-      y: box.inside.y + child.y,
-      z: child.kind === "rising" ? box.inside.z : box.inside.z + child.z,
-      w: child.w,
-      d: child.d,
-      h: child.h,
-    }));
+    const outerFeatures = part.features
+      ? renderFaceFeatures(
+        k,
+        axisBoxFaceMapper(part),
+        AXIS_VISIBLE_FACES,
+        part,
+        part.features,
+      )
+      : "";
+    const sortedChildren = depthSort(part.items, (child) =>
+      enclosureChildBounds(child, box.inside.x, box.inside.y, box.inside.z, true));
 
     const childMarkup: string[] = [];
     for (let j = 0; j < sortedChildren.length; j += 1) {
@@ -1928,7 +3192,89 @@ export function renderIsoSvg(spec: IsoSpec, scopeId = "iso"): string {
           h: child.h,
           r: child.r,
         };
-        childMarkup.push(wrapStateGroup(child.state, paintFaces(k.slab(absBox))));
+        const childDetail = child.detail ? renderBoxFaceDetail(k, absBox, child.detail) : "";
+        const childFeatures = child.features
+          ? renderFaceFeatures(
+            k,
+            axisBoxFaceMapper(absBox),
+            AXIS_VISIBLE_FACES,
+            absBox,
+            child.features,
+          )
+          : "";
+        if (child.holes && child.holes.length > 0) {
+          const result = k.slabWithHoles(absBox, translateLocalHoles(child.holes, absBox.x, absBox.y));
+          const holeWallsMarkup = renderHoleWalls(result.holeWalls, nextClipId, defs);
+          childMarkup.push(
+            wrapPartGroup(
+              child.state,
+              child.dashed,
+              child.ghost,
+              paintFaces(result.faces, `${childDetail}${childFeatures}`, true, holeWallsMarkup),
+            ),
+          );
+        } else {
+          childMarkup.push(
+            wrapPartGroup(
+              child.state,
+              child.dashed,
+              child.ghost,
+              paintFaces(k.slab(absBox), `${childDetail}${childFeatures}`),
+            ),
+          );
+        }
+        continue;
+      }
+
+      if (child.kind === "cylinder") {
+        const cylinders = renderCylinderSolid(
+          box.inside.x + child.x,
+          box.inside.y + child.y,
+          box.inside.z + child.z,
+          child.radius,
+          child.h,
+          child.axis,
+          child.stack,
+          child.gap,
+          child.ring,
+          child.rings,
+          child.spokes,
+        );
+        childMarkup.push(wrapPartGroup(child.state, child.dashed, child.ghost, cylinders));
+        continue;
+      }
+
+      if (child.kind === "extrude") {
+        const worldPts = child.points.map(([px, py]) => [box.inside.x + px, box.inside.y + py] as const);
+        const worldZ = box.inside.z + child.z;
+        const bounds = extrudeBoundsFromPoints(worldPts, worldZ, child.h);
+        const childFeatures = child.features
+          ? renderFaceFeatures(
+            k,
+            axisBoxFaceMapper(bounds),
+            TOP_ONLY_VISIBLE_FACES,
+            bounds,
+            child.features,
+          )
+          : "";
+        if (child.holes && child.holes.length > 0) {
+          const worldHoles = translateLocalHoles(child.holes, box.inside.x, box.inside.y);
+          const result = k.extrudeWithHoles(worldPts, worldZ, child.h, worldHoles);
+          const holeWallsMarkup = renderHoleWalls(result.holeWalls, nextClipId, defs);
+          childMarkup.push(
+            wrapPartGroup(
+              child.state,
+              child.dashed,
+              child.ghost,
+              paintFaces(result.faces, childFeatures, true, holeWallsMarkup),
+            ),
+          );
+        } else {
+          const faces = k.extrude(worldPts, worldZ, child.h);
+          childMarkup.push(
+            wrapPartGroup(child.state, child.dashed, child.ghost, paintFaces(faces, childFeatures)),
+          );
+        }
         continue;
       }
 
@@ -1948,12 +3294,24 @@ export function renderIsoSvg(spec: IsoSpec, scopeId = "iso"): string {
       const groove = child.groove && child.w >= 14 && child.d >= 14
         ? `<path class="etch" d="${k.quad(absBay.x + 4, absBay.y + 4, absBay.w - 8, Math.min(6, absBay.d * 0.25), absBay.z + absBay.h)}"/>`
         : "";
+      const childDetail = child.detail && child.sink < 1 ? renderBoxFaceDetail(k, absBay, child.detail) : "";
+      const childFeatures = child.features
+        ? renderFaceFeatures(
+          k,
+          axisBoxFaceMapper(absBay),
+          child.sink < 1 ? AXIS_VISIBLE_FACES : TOP_ONLY_VISIBLE_FACES,
+          absBay,
+          child.features,
+        )
+        : "";
       const dy = Math.round(rising.drop * child.sink * 100) / 100;
       const transform = dy !== 0 ? ` transform="translate(0 ${dy})"` : "";
       childMarkup.push(
-        wrapStateGroup(
+        wrapPartGroup(
           child.state,
-          `<g clip-path="url(#${bayClipId})"><g${transform}>${sides}${groove}</g></g><path class="edges" d="${rising.base}"/>`,
+          child.dashed,
+          false,
+          `<g clip-path="url(#${bayClipId})"><g${transform}>${sides}${groove}${childDetail}${childFeatures}</g></g><path class="edges" d="${rising.base}"/>`,
         ),
       );
     }
@@ -1962,8 +3320,8 @@ export function renderIsoSvg(spec: IsoSpec, scopeId = "iso"): string {
     defs.push(`<clipPath id="${openId}"><path d="${box.openClip}"/></clipPath>`);
     // Cavity walls clip strictly to the closed rim; children clip to the open-top clip so rising
     // blades emerge freely above the back rim while front enclosure walls still occlude their bases.
-    const enclosureBody = `${paintFaces(box.outer, outerDetail)}<g clip-path="url(#${cavityId})"><path class="right" d="${box.innerRight}"/><path class="left" d="${box.innerLeft}"/><path class="left" d="${box.floor}"/><path class="edges" d="${box.innerEdges}"/></g><path class="rim" d="${box.rimBack}"/><g clip-path="url(#${openId})">${childMarkup.join("")}</g><path class="rim" d="${box.rimFront}"/>`;
-    bodyMarkup.push(wrapStateGroup(part.state, enclosureBody));
+    const enclosureBody = `${paintFaces(box.outer, `${outerDetail}${outerFeatures}`)}<g clip-path="url(#${cavityId})"><path class="right" d="${box.innerRight}"/><path class="left" d="${box.innerLeft}"/><path class="left" d="${box.floor}"/><path class="edges" d="${box.innerEdges}"/></g><path class="rim" d="${box.rimBack}"/><g clip-path="url(#${openId})">${childMarkup.join("")}</g><path class="rim" d="${box.rimFront}"/>`;
+    bodyMarkup.push(wrapPartGroup(part.state, part.dashed, part.ghost, enclosureBody));
   }
 
   // 3. Leader labels (multi-tier top rows and vertically separated right side column).

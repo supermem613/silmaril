@@ -43,12 +43,47 @@ export interface IsoBox {
   readonly r?: number;
 }
 
+export type IsoAxis = "x" | "y" | "z";
+export type IsoBoxFaceName = "top" | "bottom" | "front" | "back" | "right" | "left";
+
 export interface IsoCylinder {
   readonly x: number;
   readonly y: number;
   readonly z: number;
   readonly radius: number;
   readonly h: number;
+  readonly axis?: IsoAxis;
+}
+
+export interface IsoOrientedBoxSpec extends IsoBox {
+  readonly rx?: number;
+  readonly ry?: number;
+  readonly rz?: number;
+  readonly pivot?: WorldPoint;
+}
+
+export interface IsoOrientedBoxResult {
+  readonly faces: IsoFaces;
+  readonly bounds: IsoBox;
+  readonly visibleFaces: ReadonlySet<IsoBoxFaceName>;
+  mapFace(face: IsoBoxFaceName, u: number, v: number): WorldPoint;
+}
+
+export type IsoHole =
+  | { readonly kind: "circle"; readonly x: number; readonly y: number; readonly radius: number }
+  | { readonly kind: "rect"; readonly x: number; readonly y: number; readonly w: number; readonly d: number; readonly r?: number }
+  | { readonly kind: "polygon"; readonly points: readonly GroundPoint[] };
+
+export interface IsoHoleWall {
+  readonly clip: string;
+  readonly left: string;
+  readonly right: string;
+  readonly edges: string;
+}
+
+export interface IsoHoleFaces {
+  readonly faces: IsoFaces;
+  readonly holeWalls: readonly IsoHoleWall[];
 }
 
 export interface IsoOpenBoxSpec extends IsoBox {
@@ -107,10 +142,13 @@ export interface IsoProjection {
   quad(x: number, y: number, w: number, d: number, z: number): string;
   outline(x: number, y: number, w: number, d: number, r: number, z: number): string;
   slab(box: IsoBox, options?: { readonly frontEdge?: boolean }): IsoFaces;
+  slabWithHoles(box: IsoBox, holes: readonly IsoHole[]): IsoHoleFaces;
+  orientedBox(spec: IsoOrientedBoxSpec): IsoOrientedBoxResult;
   cylinder(spec: IsoCylinder): IsoFaces;
   openBox(spec: IsoOpenBoxSpec): IsoOpenBoxResult;
   rising(box: IsoBox): IsoRisingResult;
   extrude(points: readonly GroundPoint[], z: number, h: number): IsoFaces;
+  extrudeWithHoles(points: readonly GroundPoint[], z: number, h: number, holes: readonly IsoHole[]): IsoHoleFaces;
   ring(plane: "x" | "y" | "z", center: WorldPoint, r: number, segments?: number): string;
   onPlane(plane: "top" | "left" | "right", point: WorldPoint): string;
   shift(dx?: number, dy?: number, dz?: number): { readonly x: number; readonly y: number };
@@ -199,6 +237,125 @@ export function rrect(
   }
 
   return { points, mid, split };
+}
+
+/**
+ * Computes the world-space AABB for a cylinder aligned to the x, y, or z axis.
+ */
+export function cylinderBounds(spec: IsoCylinder): IsoBox {
+  const x = assertFinite(spec.x, "x");
+  const y = assertFinite(spec.y, "y");
+  const z = assertFinite(spec.z, "z");
+  const r = assertPositive(spec.radius, "radius");
+  const h = assertPositive(spec.h, "h");
+  const axis = spec.axis ?? "z";
+  if (axis === "x") {
+    return { x, y: y - r, z: z - r, w: h, d: 2 * r, h: 2 * r };
+  }
+  if (axis === "y") {
+    return { x: x - r, y, z: z - r, w: 2 * r, d: h, h: 2 * r };
+  }
+  return { x: x - r, y: y - r, z, w: 2 * r, d: 2 * r, h };
+}
+
+function makeEulerTransform(
+  rxDeg: number,
+  ryDeg: number,
+  rzDeg: number,
+  pivot: WorldPoint,
+): {
+  readonly transformPoint: (pt: WorldPoint) => WorldPoint;
+  readonly transformVector: (vec: WorldPoint) => WorldPoint;
+} {
+  const rx = rxDeg * DEG_TO_RAD;
+  const ry = ryDeg * DEG_TO_RAD;
+  const rz = rzDeg * DEG_TO_RAD;
+  const cx = Math.cos(rx);
+  const sx = Math.sin(rx);
+  const cy = Math.cos(ry);
+  const sy = Math.sin(ry);
+  const cz = Math.cos(rz);
+  const sz = Math.sin(rz);
+  const [px, py, pz] = pivot;
+
+  const transformVector = ([vx, vy, vz]: WorldPoint): WorldPoint => {
+    // Rx
+    const y1 = vy * cx - vz * sx;
+    const z1 = vy * sx + vz * cx;
+    // Ry
+    const x2 = vx * cy + z1 * sy;
+    const z2 = -vx * sy + z1 * cy;
+    // Rz
+    const x3 = x2 * cz - y1 * sz;
+    const y3 = x2 * sz + y1 * cz;
+    return [x3, y3, z2];
+  };
+
+  const transformPoint = ([vx, vy, vz]: WorldPoint): WorldPoint => {
+    const [tx, ty, tz] = transformVector([vx - px, vy - py, vz - pz]);
+    return [tx + px, ty + py, tz + pz];
+  };
+
+  return { transformPoint, transformVector };
+}
+
+/**
+ * Computes the world-space AABB enclosing a 3D box rotated by (rx, ry, rz) degrees around its pivot.
+ */
+export function orientedBoxBounds(spec: IsoOrientedBoxSpec): IsoBox {
+  const x = assertFinite(spec.x, "x");
+  const y = assertFinite(spec.y, "y");
+  const z = assertFinite(spec.z, "z");
+  const w = assertPositive(spec.w, "w");
+  const d = assertPositive(spec.d, "d");
+  const h = assertPositive(spec.h, "h");
+  const rx = assertFinite(spec.rx ?? 0, "rx");
+  const ry = assertFinite(spec.ry ?? 0, "ry");
+  const rz = assertFinite(spec.rz ?? 0, "rz");
+  const pivot: WorldPoint = spec.pivot ?? [x + w * 0.5, y + d * 0.5, z];
+  const { transformPoint } = makeEulerTransform(rx, ry, rz, pivot);
+
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+
+  for (let ix = 0; ix < 2; ix += 1) {
+    for (let iy = 0; iy < 2; iy += 1) {
+      for (let iz = 0; iz < 2; iz += 1) {
+        const [tx, ty, tz] = transformPoint([x + ix * w, y + iy * d, z + iz * h]);
+        if (tx < minX) {
+          minX = tx;
+        }
+        if (tx > maxX) {
+          maxX = tx;
+        }
+        if (ty < minY) {
+          minY = ty;
+        }
+        if (ty > maxY) {
+          maxY = ty;
+        }
+        if (tz < minZ) {
+          minZ = tz;
+        }
+        if (tz > maxZ) {
+          maxZ = tz;
+        }
+      }
+    }
+  }
+
+  return {
+    x: minX,
+    y: minY,
+    z: minZ,
+    w: Math.max(EPSILON, maxX - minX),
+    d: Math.max(EPSILON, maxY - minY),
+    h: Math.max(EPSILON, maxZ - minZ),
+  };
 }
 
 /**
@@ -468,20 +625,270 @@ export function createIso(options: IsoProjectionOptions = {}): IsoProjection {
     };
   };
 
+  const holePolygonPoints = (hole: IsoHole): readonly GroundPoint[] => {
+    if (hole.kind === "circle") {
+      const r = assertPositive(hole.radius, "hole.radius");
+      return rrect(hole.x - r, hole.y - r, 2 * r, 2 * r, r).points;
+    }
+    if (hole.kind === "rect") {
+      return rrect(hole.x, hole.y, hole.w, hole.d, hole.r ?? 0).points;
+    }
+    if (hole.points.length < 3) {
+      throw new Error("Isometric polygon hole requires at least 3 ground points.");
+    }
+    return hole.points;
+  };
+
+  const buildHoleWall = (points: readonly GroundPoint[], z: number, h: number): IsoHoleWall => {
+    let area = 0;
+    for (let i = 0; i < points.length; i += 1) {
+      const [ax, ay] = points[i];
+      const [bx, by] = points[(i + 1) % points.length];
+      area += ax * by - bx * ay;
+    }
+    const sign = Math.sign(area) || 1;
+    // Flip outward normal sign because material surrounds a hole: walls with inward normal facing (+1, +1) are visible.
+    const walls = new Array<{ a: GroundPoint; b: GroundPoint; nx: number; ny: number; seen: boolean }>(points.length);
+    for (let i = 0; i < points.length; i += 1) {
+      const a = points[i];
+      const b = points[(i + 1) % points.length];
+      const nx = -(b[1] - a[1]) * sign;
+      const ny = -(a[0] - b[0]) * sign;
+      walls[i] = { a, b, nx, ny, seen: nx + ny > EPSILON };
+    }
+
+    let left = "";
+    let right = "";
+    let edges = "";
+    const topPts = new Array<ScreenPoint>(points.length);
+    for (let i = 0; i < points.length; i += 1) {
+      topPts[i] = iso(points[i][0], points[i][1], z + h);
+    }
+
+    for (let i = 0; i < walls.length; i += 1) {
+      const wall = walls[i];
+      const [ax, ay] = wall.a;
+      if (wall.seen) {
+        const [bx, by] = wall.b;
+        const side = pathOf(
+          [iso(ax, ay, z), iso(bx, by, z), iso(bx, by, z + h), iso(ax, ay, z + h)],
+          true,
+        );
+        if (Math.abs(wall.nx) > Math.abs(wall.ny)) {
+          right += side;
+        } else {
+          left += side;
+        }
+        edges += seg(iso(ax, ay, z), iso(bx, by, z));
+      }
+      const prev = walls[(i - 1 + walls.length) % walls.length];
+      const turn = Math.abs(
+        Math.atan2(prev.nx * wall.ny - prev.ny * wall.nx, prev.nx * wall.nx + prev.ny * wall.ny),
+      );
+      if (wall.seen !== prev.seen || (wall.seen && turn > 0.5)) {
+        edges += seg(iso(ax, ay, z), iso(ax, ay, z + h));
+      }
+    }
+
+    return {
+      clip: pathOf(topPts, true),
+      left,
+      right,
+      edges,
+    };
+  };
+
+  const slabWithHoles = (box: IsoBox, holes: readonly IsoHole[]): IsoHoleFaces => {
+    const base = slab(box);
+    if (holes.length === 0) {
+      return { faces: base, holeWalls: [] };
+    }
+    let top = base.top;
+    const holeWalls: IsoHoleWall[] = [];
+    for (let i = 0; i < holes.length; i += 1) {
+      const pts = holePolygonPoints(holes[i]);
+      const wall = buildHoleWall(pts, box.z, box.h);
+      top += wall.clip;
+      holeWalls.push(wall);
+    }
+    return {
+      faces: { left: base.left, right: base.right, edges: base.edges, top },
+      holeWalls,
+    };
+  };
+
+  const orientedBox = (spec: IsoOrientedBoxSpec): IsoOrientedBoxResult => {
+    const x = assertFinite(spec.x, "x");
+    const y = assertFinite(spec.y, "y");
+    const z = assertFinite(spec.z, "z");
+    const w = assertPositive(spec.w, "w");
+    const d = assertPositive(spec.d, "d");
+    const h = assertPositive(spec.h, "h");
+    const rx = assertFinite(spec.rx ?? 0, "rx");
+    const ry = assertFinite(spec.ry ?? 0, "ry");
+    const rz = assertFinite(spec.rz ?? 0, "rz");
+    const pivot: WorldPoint = spec.pivot ?? [x + w * 0.5, y + d * 0.5, z];
+    const { transformPoint, transformVector } = makeEulerTransform(rx, ry, rz, pivot);
+
+    const localCorners: readonly WorldPoint[] = [
+      [x, y, z],
+      [x + w, y, z],
+      [x + w, y + d, z],
+      [x, y + d, z],
+      [x, y, z + h],
+      [x + w, y, z + h],
+      [x + w, y + d, z + h],
+      [x, y + d, z + h],
+    ];
+    const worldCorners = localCorners.map((pt) => transformPoint(pt));
+    const screenCorners = worldCorners.map(([wx, wy, wz]) => iso(wx, wy, wz));
+
+    const faceDefs: readonly {
+      readonly name: IsoBoxFaceName;
+      readonly indices: readonly [number, number, number, number];
+      readonly normal: WorldPoint;
+    }[] = [
+      { name: "top", indices: [4, 5, 6, 7], normal: [0, 0, 1] },
+      { name: "bottom", indices: [0, 3, 2, 1], normal: [0, 0, -1] },
+      { name: "front", indices: [3, 2, 6, 7], normal: [0, 1, 0] },
+      { name: "back", indices: [1, 0, 4, 5], normal: [0, -1, 0] },
+      { name: "right", indices: [1, 2, 6, 5], normal: [1, 0, 0] },
+      { name: "left", indices: [0, 3, 7, 4], normal: [-1, 0, 0] },
+    ];
+
+    let top = "";
+    let left = "";
+    let right = "";
+    let edges = "";
+    const visibleFaces = new Set<IsoBoxFaceName>();
+    const emittedEdges = new Set<string>();
+
+    for (let i = 0; i < faceDefs.length; i += 1) {
+      const def = faceDefs[i];
+      const [nx, ny, nz] = transformVector(def.normal);
+      // Isometric viewer direction is parallel to (+1, +1, +1).
+      if (nx + ny + nz <= EPSILON) {
+        continue;
+      }
+      visibleFaces.add(def.name);
+      const pts = def.indices.map((idx) => screenCorners[idx]);
+      const facePath = pathOf(pts, true);
+      if (nz >= 0.55) {
+        top += facePath;
+      } else if (ny - nx >= 0) {
+        left += facePath;
+      } else {
+        right += facePath;
+      }
+      for (let e = 0; e < 4; e += 1) {
+        const a = def.indices[e];
+        const b = def.indices[(e + 1) % 4];
+        const key = a < b ? `${a}-${b}` : `${b}-${a}`;
+        if (!emittedEdges.has(key)) {
+          emittedEdges.add(key);
+          edges += seg(screenCorners[a], screenCorners[b]);
+        }
+      }
+    }
+
+    const mapFace = (faceName: IsoBoxFaceName, u: number, v: number): WorldPoint => {
+      if (faceName === "top") {
+        return transformPoint([x + u * w, y + v * d, z + h]);
+      }
+      if (faceName === "bottom") {
+        return transformPoint([x + u * w, y + v * d, z]);
+      }
+      if (faceName === "front") {
+        return transformPoint([x + u * w, y + d, z + (1 - v) * h]);
+      }
+      if (faceName === "back") {
+        return transformPoint([x + (1 - u) * w, y, z + (1 - v) * h]);
+      }
+      if (faceName === "right") {
+        return transformPoint([x + w, y + (1 - u) * d, z + (1 - v) * h]);
+      }
+      return transformPoint([x, y + u * d, z + (1 - v) * h]);
+    };
+
+    return {
+      faces: { left, right, edges, top },
+      bounds: orientedBoxBounds(spec),
+      visibleFaces,
+      mapFace,
+    };
+  };
+
   const cylinder = (spec: IsoCylinder): IsoFaces => {
     const radius = assertPositive(spec.radius, "radius");
-    return slab(
-      {
-        x: spec.x - radius,
-        y: spec.y - radius,
-        z: spec.z,
-        w: 2 * radius,
-        d: 2 * radius,
-        h: spec.h,
-        r: radius,
-      },
-      { frontEdge: false },
-    );
+    const h = assertPositive(spec.h, "h");
+    const axis = spec.axis ?? "z";
+    if (axis === "z") {
+      return slab(
+        {
+          x: spec.x - radius,
+          y: spec.y - radius,
+          z: spec.z,
+          w: 2 * radius,
+          d: 2 * radius,
+          h,
+          r: radius,
+        },
+        { frontEdge: false },
+      );
+    }
+
+    assertFinite(spec.x, "x");
+    assertFinite(spec.y, "y");
+    assertFinite(spec.z, "z");
+
+    // Analytical silhouette tangent angles on an orthographic isometric circle in YZ (axis="x")
+    // or XZ (axis="y") are exactly 315 deg and 135 deg, with the visible far-cap arc passing
+    // through 45 deg (facing away from the +x / +y axis direction on screen).
+    const arcSteps = 16;
+    const farArc = new Array<ScreenPoint>(arcSteps + 1);
+    const nearArc = new Array<ScreenPoint>(arcSteps + 1);
+    for (let i = 0; i <= arcSteps; i += 1) {
+      const deg = -45 + (180 * i) / arcSteps;
+      const rad = deg * DEG_TO_RAD;
+      const u = radius * Math.cos(rad);
+      const v = radius * Math.sin(rad);
+      if (axis === "x") {
+        farArc[i] = iso(spec.x, spec.y + u, spec.z + v);
+        nearArc[i] = iso(spec.x + h, spec.y + u, spec.z + v);
+      } else {
+        farArc[i] = iso(spec.x + u, spec.y, spec.z + v);
+        nearArc[i] = iso(spec.x + u, spec.y + h, spec.z + v);
+      }
+    }
+
+    // Disjoint barrel crescent bounded by far visible arc and reversed near visible arc.
+    const barrelPts = new Array<ScreenPoint>((arcSteps + 1) * 2);
+    for (let i = 0; i <= arcSteps; i += 1) {
+      barrelPts[i] = farArc[i];
+      barrelPts[(arcSteps + 1) * 2 - 1 - i] = nearArc[i];
+    }
+    const barrelPath = pathOf(barrelPts, true);
+
+    const nearCapPts = new Array<ScreenPoint>(DEFAULT_RING_SEGMENTS);
+    for (let k = 0; k < DEFAULT_RING_SEGMENTS; k += 1) {
+      const u = radius * RING_COS_32[k];
+      const v = radius * RING_SIN_32[k];
+      nearCapPts[k] = axis === "x"
+        ? iso(spec.x + h, spec.y + u, spec.z + v)
+        : iso(spec.x + u, spec.y + h, spec.z + v);
+    }
+    const nearCapPath = pathOf(nearCapPts, true);
+
+    const edges =
+      pathOf(farArc, false)
+      + seg(farArc[0], nearArc[0])
+      + seg(farArc[arcSteps], nearArc[arcSteps])
+      + nearCapPath;
+
+    if (axis === "x") {
+      return { left: barrelPath, right: nearCapPath, edges, top: "" };
+    }
+    return { left: nearCapPath, right: barrelPath, edges, top: "" };
   };
 
   const openBox = (spec: IsoOpenBoxSpec): IsoOpenBoxResult => {
@@ -644,6 +1051,30 @@ export function createIso(options: IsoProjectionOptions = {}): IsoProjection {
     return { left, right, edges, top: pathOf(topPts, true) };
   };
 
+  const extrudeWithHoles = (
+    points: readonly GroundPoint[],
+    z: number,
+    h: number,
+    holes: readonly IsoHole[],
+  ): IsoHoleFaces => {
+    const base = extrude(points, z, h);
+    if (holes.length === 0) {
+      return { faces: base, holeWalls: [] };
+    }
+    let top = base.top;
+    const holeWalls: IsoHoleWall[] = [];
+    for (let i = 0; i < holes.length; i += 1) {
+      const pts = holePolygonPoints(holes[i]);
+      const wall = buildHoleWall(pts, z, h);
+      top += wall.clip;
+      holeWalls.push(wall);
+    }
+    return {
+      faces: { left: base.left, right: base.right, edges: base.edges, top },
+      holeWalls,
+    };
+  };
+
   const ring = (
     plane: "x" | "y" | "z",
     center: WorldPoint,
@@ -708,10 +1139,13 @@ export function createIso(options: IsoProjectionOptions = {}): IsoProjection {
     quad,
     outline,
     slab,
+    slabWithHoles,
+    orientedBox,
     cylinder,
     openBox,
     rising,
     extrude,
+    extrudeWithHoles,
     ring,
     onPlane,
     shift,

@@ -923,7 +923,21 @@ export const engineeringTokensCss = `
   svg.iso .cable.on { stroke: var(--iso-accent); stroke-width: 1.4; }
   svg.iso .cable.partial { stroke: var(--iso-accent); stroke-dasharray: 4 3; }
   svg.iso .cable.off { stroke: var(--iso-etch); }
+  svg.iso .cable.dashed { stroke-dasharray: 4 3; }
   svg.iso .etch { fill: none; stroke: var(--iso-etch); }
+  svg.iso .etch-strong { fill: none; stroke: var(--iso-edge); }
+  svg.iso .accent-stroke { fill: none; stroke: var(--iso-accent); stroke-width: 1.3; }
+  svg.iso .dashed,
+  svg.iso .dashed .top,
+  svg.iso .dashed .edges { stroke-dasharray: 3.5 3; }
+  svg.iso .ghost .top,
+  svg.iso .ghost .left,
+  svg.iso .ghost .right { fill: none; }
+  svg.iso .ghost .top,
+  svg.iso .ghost .edges { stroke-dasharray: 3.5 3; }
+  svg.iso .fill-accent { fill: var(--iso-accent); stroke: none; }
+  svg.iso .fill-etch { fill: var(--iso-etch); stroke: none; }
+  svg.iso .fill-surface { fill: var(--iso-surface); stroke: var(--iso-edge); }
   svg.iso .light { fill: var(--iso-accent); stroke: none; }
   svg.iso .light-off { fill: var(--iso-etch); stroke: none; }
   svg.iso .leader { stroke: var(--iso-edge); stroke-width: 0.9; }
