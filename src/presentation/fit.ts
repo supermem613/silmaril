@@ -11,12 +11,15 @@ export const engineeringFitScript = `
           if (element.scrollHeight > element.clientHeight || element.scrollWidth > element.clientWidth) {
             return false;
           }
-          // At fractional zoom, rounded widths can match despite a real scrollbar.
+          // At fractional zoom, rounded dimensions can match despite a real scrollbar on either axis.
           if (element.tagName === 'PRE') {
             var left = element.scrollLeft;
+            var top = element.scrollTop;
             element.scrollLeft = element.scrollWidth;
-            var scrollable = element.scrollLeft !== 0;
+            element.scrollTop = element.scrollHeight;
+            var scrollable = element.scrollLeft !== 0 || element.scrollTop !== 0;
             element.scrollLeft = left;
+            element.scrollTop = top;
             if (scrollable) {
               return false;
             }

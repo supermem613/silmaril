@@ -729,6 +729,11 @@ export const engineeringTokensCss = `
     border-radius: 0;
   }
 
+  .engineering-card pre > code:is([class~="language-markdown" i], [class~="language-md" i]) {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
   .hljs-keyword,
   .hljs-selector-tag,
   .hljs-built_in,

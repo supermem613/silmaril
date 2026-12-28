@@ -143,13 +143,105 @@ test('refits changed content and restores normal typography when content becomes
   }
 });
 
-test('fits a Markdown fence without a horizontal scrollbar at fractional zoom', async () => {
+function measureFences(blocks) {
+  return blocks.map((pre) => {
+    const code = pre.querySelector('code');
+    if (!code) {
+      throw new Error('Expected a code element inside the rendered fence.');
+    }
+    const card = pre.closest('.engineering-card');
+    pre.scrollLeft = pre.scrollWidth;
+    pre.scrollTop = pre.scrollHeight;
+    return {
+      rows: new Set(Array.from(code.getClientRects(), (rect) => rect.top)).size,
+      text: code.innerText,
+      scroll: [pre.scrollLeft, pre.scrollTop],
+      scale: card && Number(card.dataset.slideFit),
+      fits: card && card.scrollWidth <= card.clientWidth && card.scrollHeight <= card.clientHeight,
+    };
+  });
+}
+
+test('wraps a wide Markdown example before shrinking the slide', async () => {
+  const example = [
+    '## Example: PR decision packet (synthetic)',
+    '- Decision: Service owner and area reviewer, approve the logging change at 8c4e19b.',
+    '- Work: Stop emitting a customer identifier from one logging path.',
+    '- Evidence: The independent check found no customer identifier in the event. The current consumer still accepts it.',
+    '- Risk and rollback: Reverting restores the identifier. If a consumer regresses, fix forward or escalate to the service owner and area reviewer.',
+  ].join('\n');
+  const slide = (language) => [
+    '## Give people the decision and evidence',
+    'State what needs deciding, then give the person the evidence and the tradeoff. Use the same format for a scope choice, a recovery decision, or a review.',
+    `\`\`\`${language}\n${example}\n\`\`\``,
+    '**Review decision:** The reviewers can approve this revision if the consumer check covers the affected path and they accept the fix-forward plan. If the check misses a consumer, ask for that evidence before approving.',
+    '**Further reading:** [Designing for scarce reviewer attention](#example), [Getting started with a shadow review](#example)',
+  ].join('\n\n');
+  const { html } = await renderDeck(`${slide('markdown')}\n\n${slide('')}`, 'fit.md');
+  const browser = await chromium.launch({ channel: 'msedge', headless: true, ignoreDefaultArgs: ['--hide-scrollbars'] });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1396, height: 1163 } });
+    await page.setContent(html);
+    await page.waitForSelector('.engineering-card[data-slide-fit]');
+    for (const zoom of [1, 1.25, 1.5]) {
+      await page.evaluate((zoom) => {
+        document.documentElement.style.zoom = zoom;
+        window.dispatchEvent(new Event('beforeprint'));
+      }, zoom);
+      const [wrapped, literal] = await page.locator('.engineering-card pre').evaluateAll(measureFences);
+      assert.ok(wrapped.rows > literal.rows && wrapped.scale > literal.scale, `zoom ${zoom}`);
+      assert.equal(literal.rows, example.split('\n').length);
+      assert.equal(wrapped.text, `${example}\n`);
+      assert.deepEqual(wrapped.scroll, [0, 0], `zoom ${zoom}`);
+      assert.ok(wrapped.fits);
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
+test('wraps Markdown at words, breaking long tokens only on slides', async () => {
+  const words = Array(3).fill('processCustomerRegistrationRequestAsync');
+  const url = `https://example.org/items/${'a'.repeat(144)}`;
+  const source = [
+    `## Words\n\n\`\`\`MarkDown\n  ${words.join(' ')}\n\`\`\``,
+    `## Link\n\n\`\`\`md\n${url}\n\`\`\``,
+    `## Code\n\n\`\`\`js\n${url}\n\`\`\``,
+    '## Short\n\n```md\n- one\n  - two\n```',
+  ].join('\n\n');
+  const browser = await chromium.launch({ channel: 'msedge', headless: true });
+  try {
+    const page = await browser.newPage();
+    await page.setContent((await renderDeck(source, 'fit.md')).html);
+    await page.waitForSelector('.engineering-card[data-slide-fit]');
+    const [phrase, link, code, short] = await page.locator('.engineering-card pre').evaluateAll(measureFences);
+    // Each identifier fits on its own line. Splitting words arbitrarily would take only two lines.
+    assert.equal(phrase.rows, words.length);
+    assert.equal(phrase.scale, 1);
+    assert.ok(link.rows > 1 && link.scale === 1);
+    assert.equal(link.text, `${url}\n`);
+    assert.deepEqual(link.scroll, [0, 0]);
+    assert.equal(code.rows, 1);
+    assert.equal(short.text, '- one\n  - two\n');
+    assert.equal(short.rows, 2);
+    assert.equal(short.scale, 1);
+
+    await page.setContent((await renderDeck(`:::silmaril document\n:::\n\n${source}`, 'fit.md')).html);
+    const [documentLink] = await page.locator('.engineering-document__section pre:has(.language-md)').evaluateAll(measureFences);
+    assert.equal(documentLink.rows, 1);
+    assert.equal(documentLink.text, link.text);
+  } finally {
+    await browser.close();
+  }
+});
+
+test('fits an unwrapped code fence without a horizontal scrollbar at fractional zoom', async () => {
   const example = [
     '## Example: PR decision packet (synthetic)',
     '- Risk and rollback: Reverting restores the identifier.',
     '  If a consumer regresses, fix forward or escalate to the service owner and area reviewer.',
   ].join('\n');
-  const { html } = await renderDeck(`## Review\n\n\`\`\`markdown\n${example}\n\`\`\``, 'fit.md');
+  const { html } = await renderDeck(`## Review\n\n\`\`\`text\n${example}\n\`\`\``, 'fit.md');
   const browser = await chromium.launch({ channel: 'msedge', headless: true, ignoreDefaultArgs: ['--hide-scrollbars'] });
   try {
     const page = await browser.newPage();

@@ -288,6 +288,7 @@ Inside `##` slide and section bodies, Silmaril uses `markdown-it` (CommonMark + 
 ### Code blocks
 
 - Fenced code blocks (`` ``` `` or `~~~`) with an optional language tag are syntax-highlighted with `highlight.js`. Unknown or omitted languages fall back to plain text.
+- On slides, `markdown` and `md` fences wrap at word boundaries before Silmaril shrinks the slide. A word or URL can break if it cannot fit on a line. The source text stays unchanged. Omit the language tag to keep columns aligned in tables or ASCII diagrams. Other code blocks and scrolling documents keep their original line breaks.
 - Four-space indented code blocks render as plain `<pre><code>` blocks.
 - Headings (`#`, `##`), `:::` directives, and image syntax inside code blocks remain literal code.
 
