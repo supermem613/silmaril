@@ -4,6 +4,7 @@ import { MERMAID_INIT_OPTIONS, normalizeMermaidSvg } from '../../src/pipeline/me
 import { dirname, relative } from 'node:path';
 import type { FileSystemAdapter, MetadataCache } from 'obsidian';
 import mermaid from 'mermaid';
+import * as harfbuzz from 'harfbuzzjs';
 
 export { normalizeMermaidSvg };
 
@@ -346,6 +347,10 @@ export async function renderStandaloneDeck(
   resolveWikiImage?: (source: string) => string,
   options: RenderDeckOptions = {},
 ) {
+  // CommonJS cannot use the top-level await from the native HarfBuzz ESM entry.
+  if ('ready' in harfbuzz) {
+    await harfbuzz.ready;
+  }
   const mermaidResolver = createObsidianMermaidResolver();
   try {
     return await renderPresentationFromMarkdownAsync(markdown, sourcePath, {

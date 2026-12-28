@@ -31,6 +31,7 @@ Without an output directive, Silmaril produces a presentation. Add `:::silmaril 
 Silmaril supports:
 
 - **Structure**: `#` title, optional plain-text subtitle directly after `#`, optional document intro Markdown before the first `##` (`document` mode), and `##` slides or document sections.
+- **[Typeset titles](docs/AUTHORING.md#typeset-titles)**: A `typeset` fence turns a heading or short text into theme-aware SVG outlines. No viewer fonts required.
 - **Directives**: `:::silmaril`, `:::section`, `:::footer left` / `:::footer right`, `:::columns` (with top-level `---` column dividers), `:::grid`, and `:::notes`.
 - **Markdown & visual blocks**: YAML frontmatter (`theme`, `title`, `subtitle`, `assets`, `footer`), paragraphs, sub-headings (`###`–`######`), blockquotes (`>`) and callouts (`> [!NOTE]`), lists, tables, horizontal rules, syntax-highlighted code, Mermaid diagrams, inline ```` ```svg ````, ```` ```chart ````, declarative 30-degree isometric technical drawings (```` ```iso ```` / ```` ```isometric ```` with selectable `view:` corners, 3D tilted boxes, X/Y/Z cylinders, cutaway enclosures, punched `holes:`, face `features:`, `repeat:` arrays, and `dashed`/`ghost` linework — see [docs/examples/ISOMETRIC.md](docs/examples/ISOMETRIC.md)), KaTeX math (`$...$` / `$$...$$`), strong emphasis (amber with WCAG AA contrast across dark and light modes), italic emphasis, `==highlight==`, `~~strikethrough~~`, inline code, external/internal links, and embedded local, vault, reference-definition, or remote images with sizing/alignment hints.
 

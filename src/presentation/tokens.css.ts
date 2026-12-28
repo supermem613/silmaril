@@ -830,6 +830,32 @@ export const engineeringTokensCss = `
     text-align: center;
   }
 
+  .silmaril-typeset {
+    margin: 0;
+    min-width: 0;
+    color: var(--text);
+    break-inside: avoid;
+  }
+
+  .silmaril-typeset > svg {
+    display: block;
+    max-width: 100%;
+    height: auto;
+    margin: 0 auto;
+  }
+
+  /* Keep the original heading in the DOM for presenter navigation. */
+  h2:has(+ [data-slide-content] > [data-typeset-heading]:first-child),
+  h2:has(+ [data-typeset-heading]),
+  .engineering-card:has(> [data-slide-content] > [data-typeset-slide]:only-child) > h2 {
+    display: none;
+  }
+
+  .engineering-card:has(> [data-slide-content] > [data-typeset-slide]:only-child) {
+    justify-content: center;
+    padding: 0;
+  }
+
   .engineering-card figure.silmaril-svg,
   .engineering-card figure.silmaril-chart,
   .engineering-card figure.silmaril-iso,

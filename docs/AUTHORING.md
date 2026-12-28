@@ -47,6 +47,7 @@ flowchart LR
 | Block | Mermaid diagrams | `` ```mermaid `` | Full Mermaid v12 via headless browser (`publish`, `serve`, Obsidian, `renderAsync`); built-in flowchart renderer in sync `render()`. |
 | Block | Inline SVG | `` ```svg `` | Sanitized inline SVG rendered in slide/document DOM (`currentColor` and CSS variables adapt to dark/light themes). |
 | Block | Declarative SVG charts | `` ```chart `` | Built-in `bar`, `hbar`, `line`, and `pie` vector charts with zero external dependencies. |
+| Block | [Typeset titles](#typeset-titles) | `` ```typeset `` | Transparent SVG lettering for slides and document headings. |
 | Block | Isometric technical drawings | `` ```iso `` / `` ```isometric `` | Built-in hardened 30-degree isometric YAML/JSON engine (`box`, `cylinder`, `enclosure`, `extrude`, `layers`, `cables`, `labels`) with automatic dark/light theme shading. |
 | Inline | Strong emphasis | `**bold**`, `__bold__` | Styled in amber with WCAG AA contrast across dark and light modes. |
 | Inline | Italic emphasis | `*italic*`, `_italic_` | Standard emphasis (`<em>`). |
@@ -399,6 +400,37 @@ Remind the audience about the canary rollback window.
 - **Self-contained Markdown (`silmaril embed`)**: Run `silmaril embed talk.md --in-place` (or `--out talk.portable.md`) to convert local, vault, and remote images into deduplicated reference-style `data:` URIs at the bottom of the Markdown file (`![Diagram][diagram]` + `[diagram]: data:image/png;base64,...`). Reference definitions placed anywhere at the bottom of the deck work across every slide.
 - **Asset folders & wikilinks**: Images resolve from the note directory, an adjacent `assets/` directory, any directories passed via `--asset-dir` or frontmatter `assets:`, and Obsidian-style `![[diagram.png|480]]` wikilinks.
 - **Sizing, alignment, and captions**: Use pipe hints inside alt text — `![Arch|480](img.png)`, `![Arch|480x300|right](img.png)`, or `![Arch|left](img.png)`. Adding a Markdown title wraps the image in a `<figure>` with `<figcaption>`: `![Arch|500](img.png "Request topology")`.
+
+### Typeset titles
+
+````markdown
+## The signal chain
+
+```typeset
+style: section
+target: heading
+number: "01"
+ornament: spectrum
+```
+````
+
+Use `target: heading` immediately after `##` to replace the visible heading. Otherwise supply `text: "Q&A"`. Keep `##` for navigation. A slide style alone in a slide body fills the card without a second title. Quote numbers to keep leading zeros.
+
+| Slide style | Optional field | Default ornament |
+| --- | --- | --- |
+| `title` | `subtitle` | `ribbon` |
+| `section` | `number` | `wave` |
+| `subsection` | `number` | `rule` |
+| `fullscreen` | | `none` |
+
+- **Ornaments:** Set `ornament:` on any slide style without moving the text. Choose a default above, `guilloche`, `contours`, `lattice`, `arcs`, or one of these:
+  - `orbit` (crossing ellipses), `eclipse` (crescent and disk), `constellation` (linked stars).
+  - `spectrum` (varying bars), `sunburst` (radial rays), `halftone` (graduated dots).
+- **Other styles:** `editorial` (default), `poster`, `folio` (compact heading), `plain` (tight bounds). These have fixed decoration.
+- **Colors:** Inherit the theme or override either `color: "#FFFFFF"` or `accent: "#FFB347"` (quoted six-digit hex). Fullscreen text uses the accent unless you set `color`. Silmaril owns the background.
+- **Type:** `font: Fraunces` or `font: Space Grotesk`, `weight: 600`, `axes: { opsz: 72 }` (Fraunces), `fit: single` or `balance` (up to two lines). Set `kerning` or `ligatures` to `false` to disable them.
+
+HarfBuzz shapes the bundled fonts at render time. The HTML contains labeled SVG paths. A `Typeset error:` in the output identifies an invalid field or a missing glyph.
 
 ### Inline SVG, theme-aware SVG, charts, callouts, and math
 

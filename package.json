@@ -1,6 +1,6 @@
 {
   "name": "silmaril",
-  "version": "0.10.2",
+  "version": "0.11.0",
   "description": "A deterministic Markdown pipeline for presentation and scrolling-document HTML",
   "repository": {
     "type": "git",
@@ -37,6 +37,7 @@
   "dependencies": {
     "chalk": "5.6.2",
     "commander": "13.1.0",
+    "harfbuzzjs": "1.6.4",
     "highlight.js": "11.11.1",
     "katex": "^0.19.1",
     "markdown-it": "14.3.0",

@@ -3,6 +3,7 @@ import { mkdir } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { build } from 'esbuild';
+import { typesetBundle } from '../typesetBundle.mjs';
 
 const buildDirectory = new URL('../.build/', import.meta.url);
 const harnessUrl = new URL('obsidianFeaturesHarness.mjs', buildDirectory);
@@ -61,6 +62,7 @@ await build({
     resolveDir: fileURLToPath(new URL('..', import.meta.url)),
   },
   plugins: [
+    typesetBundle,
     {
       name: 'obsidian-feature-double',
       setup(buildContext) {

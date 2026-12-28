@@ -2,6 +2,7 @@ import MarkdownIt from "markdown-it";
 import type Token from "markdown-it/lib/token.mjs";
 import hljs from "highlight.js";
 import katex from "katex";
+import { typeset } from "../typeset/index.js";
 import { renderChartBlock } from "./chart.js";
 import { parseMarkdownSegments } from "./columns.js";
 import { normalizeImageDataUri } from "./inline.js";
@@ -20,6 +21,7 @@ const DEFAULT_RENDERER_OPTIONS = {
 export type MarkdownReferences = Readonly<Record<string, { readonly href: string; readonly title: string }>>;
 
 interface RenderEnv {
+  slideHeading?: string;
   references?: Record<string, { href: string; title: string }>;
   resolveImage?: (source: string) => string;
   resolveWikiImage?: (source: string) => string;
@@ -339,6 +341,17 @@ function createSharedMarkdownRenderer(): MarkdownIt {
     if (lowerLang === "chart") {
       return renderChartBlock(content);
     }
+    if (lowerLang === "typeset") {
+      try {
+        const heading = index === 0 ? (env as RenderEnv).slideHeading
+          : tokens[index - 1]?.type === "heading_close" && tokens[index - 1].tag === "h2" ? tokens[index - 2].content : undefined;
+        const { svg, style, slide, fromHeading } = typeset(content, heading);
+        return `<figure class="silmaril-typeset" data-typeset="${style}"${slide ? " data-typeset-slide" : ""}${fromHeading ? " data-typeset-heading" : ""}>${svg}</figure>\n`;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        return `<pre class="silmaril-typeset-error"><code>Typeset error: ${escapeHtml(message)}</code></pre>\n`;
+      }
+    }
     if (lowerLang === "iso" || lowerLang === "isometric") {
       const nextIsoScopeId = (env as RenderEnv | undefined)?.nextIsoScopeId;
       return renderIsoBlock(content, nextIsoScopeId ? nextIsoScopeId() : undefined);
@@ -604,9 +617,10 @@ function parseSegments(
   hooks: RenderHooks,
   references?: MarkdownReferences,
   hasRefs = hasMarkdownReferences(references),
+  slideHeading?: string,
 ): ParsedSegment[] {
   return parseMarkdownSegments(markdown)
-    .map((segment) => {
+    .map((segment, index) => {
       if (segment.type === "columns") {
         return {
           type: "columns",
@@ -623,6 +637,7 @@ function parseSegments(
 
       const environment: RenderEnv = {
         ...hooks,
+        slideHeading: index === 0 ? slideHeading : undefined,
         ...(hasRefs && references ? { references: { ...references } } : {}),
       };
       return { type: "text", tokens: renderer.parse(segment.content, environment), environment: environment as Record<string, unknown> };
@@ -689,6 +704,7 @@ export function renderMarkdown(
   references?: MarkdownReferences,
   normalizedImageCache?: Map<string, string | null>,
   nextIsoScopeId?: () => string,
+  slideHeading?: string,
 ): string {
   let localIsoSeq = 0;
   const scopeGenerator = nextIsoScopeId ?? (() => {
@@ -696,7 +712,7 @@ export function renderMarkdown(
     return `b${localIsoSeq}`;
   });
   const hooks: RenderHooks = { resolveImage, resolveWikiImage, normalizedImageCache, nextIsoScopeId: scopeGenerator };
-  return renderSegments(parseSegments(markdown, SHARED_MARKDOWN_RENDERER, hooks, references), SHARED_MARKDOWN_RENDERER);
+  return renderSegments(parseSegments(markdown, SHARED_MARKDOWN_RENDERER, hooks, references, undefined, slideHeading), SHARED_MARKDOWN_RENDERER);
 }
 
 export async function renderMarkdownAsync(
@@ -707,6 +723,7 @@ export async function renderMarkdownAsync(
   references?: MarkdownReferences,
   normalizedImageCache?: Map<string, string | null>,
   nextIsoScopeId?: () => string,
+  slideHeading?: string,
 ): Promise<string> {
   const mermaidSources: string[] = [];
   let localIsoSeq = 0;
@@ -724,7 +741,7 @@ export async function renderMarkdownAsync(
       return `<div data-silmaril-mermaid="${index}"></div>`;
     },
   };
-  const segments = parseSegments(markdown, SHARED_MARKDOWN_RENDERER, hooks, references);
+  const segments = parseSegments(markdown, SHARED_MARKDOWN_RENDERER, hooks, references, undefined, slideHeading);
   await resolveImages(segments, resolveImage);
   let html = renderSegments(segments, SHARED_MARKDOWN_RENDERER);
   if (mermaidSources.length > 0) {

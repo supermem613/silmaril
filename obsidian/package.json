@@ -8,11 +8,13 @@
     "test:preview": "node --test --test-concurrency=1 test/previewTransport.test.mjs test/slideFit.test.mjs"
   },
   "dependencies": {
+    "harfbuzzjs": "1.6.4",
     "highlight.js": "11.11.1",
     "katex": "^0.19.1",
     "markdown-it": "14.3.0",
     "mermaid": "^12.2.0",
-    "yaml": "^2.9.1"
+    "yaml": "^2.9.1",
+    "zod": "3.25.76"
   },
   "devDependencies": {
     "builtin-modules": "5.0.0",

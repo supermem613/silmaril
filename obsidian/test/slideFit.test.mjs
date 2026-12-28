@@ -9,6 +9,46 @@ const { renderDeck } = await import('../.build/renderAdapter.mjs');
 const paragraph = 'Traffic moves through the gateway, API, queue, and worker. '.repeat(4);
 const denseBody = Array.from({ length: 18 }, () => paragraph).join('\n\n');
 
+test('typeset preview uses bundled outlines and follows the slide theme without a second title', async () => {
+  const { html } = await renderDeck([
+    '## Sound', '```typeset', 'style: title', 'target: heading', 'ornament: guilloche', '```',
+    '## Discussion', '```typeset', 'style: fullscreen', 'text: Q&A', 'color: "#FFB347"', '```',
+  ].join('\n'), 'titles.md');
+  assert.ok(html.includes('aria-label="Sound"') && html.includes('aria-label="Q&amp;A"'));
+  const browser = await chromium.launch({ channel: 'msedge', headless: true });
+  try {
+    const page = await browser.newPage();
+    await page.setContent(html);
+    await page.waitForSelector('.engineering-card[data-slide-fit]');
+    const cards = page.locator('.engineering-card');
+    const first = cards.first();
+    for (const theme of ['light', 'dark']) {
+      const result = await first.evaluate((card, theme) => {
+        card.dataset.theme = theme;
+        card.style.transition = 'none';
+        const svg = card.querySelector('.silmaril-typeset svg');
+        const label = svg.querySelector('g[fill="currentColor"] path');
+        const art = svg.querySelector('ellipse');
+        return {
+          text: getComputedStyle(label).fill,
+          accent: getComputedStyle(art).stroke,
+          fits: svg.clientWidth > 0 && card.scrollWidth <= card.clientWidth && card.scrollHeight <= card.clientHeight,
+          heading: card.querySelector('h2').offsetHeight,
+        };
+      }, theme);
+      assert.deepEqual(result, {
+        text: theme === 'dark' ? 'rgb(243, 247, 246)' : 'rgb(17, 24, 32)',
+        accent: theme === 'dark' ? 'rgb(103, 211, 194)' : 'rgb(19, 111, 99)',
+        fits: true, heading: 0,
+      });
+    }
+    assert.equal(await cards.last().locator('h2').isVisible(), false);
+    assert.equal(await cards.last().locator('svg path').first().evaluate(p => getComputedStyle(p).fill), 'rgb(255, 179, 71)');
+  } finally {
+    await browser.close();
+  }
+});
+
 async function renderImageDeck(markdown, image) {
   const server = createServer((_request, response) => {
     response.writeHead(200, { 'Content-Type': 'image/svg+xml' });

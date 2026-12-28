@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { builtinModules } from 'module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { typesetBundle } from './typesetBundle.mjs';
 
 const rootDir = path.dirname(fileURLToPath(import.meta.url));
 const presentationPath = path.join(rootDir, '..', 'src', 'presentation', 'index.ts');
@@ -55,7 +56,7 @@ const mainResult = await build({
   target: ['es2022'],
   external: externals,
   nodePaths: [path.join(rootDir, 'node_modules')],
-  plugins: [embedImpressScript],
+  plugins: [embedImpressScript, typesetBundle],
   sourcemap: false,
   logLevel: 'info',
 });
@@ -70,7 +71,7 @@ const adapterResult = await build({
   target: ['es2022'],
   external: externals,
   nodePaths: [path.join(rootDir, 'node_modules')],
-  plugins: [embedImpressScript],
+  plugins: [embedImpressScript, typesetBundle],
   banner: {
     // Allow CommonJS dependencies (such as yaml) bundled into this Node ESM test build to require Node built-ins.
     js: "import { createRequire as __silmarilCreateRequire } from 'node:module'; const require = __silmarilCreateRequire(import.meta.url);",

@@ -170,7 +170,7 @@ export function render(markdown: string, options: RenderOptions = {}): RenderedP
         id: slide.id,
         title: slide.title,
         kind: "content",
-        content: renderMarkdown(slide.body, resolveLocal, resolveWikiImage, references, normalizedImageCache, nextIsoScopeId),
+        content: renderMarkdown(slide.body, resolveLocal, resolveWikiImage, references, normalizedImageCache, nextIsoScopeId, slide.title),
         ...(renderedNotes ? { notes: renderedNotes } : {}),
       });
     }
@@ -223,7 +223,7 @@ export async function renderAsync(markdown: string, options: RenderOptions = {})
           id: slide.id,
           title: slide.title,
           kind: "content",
-          content: await renderMarkdownAsync(slide.body, resolveImage, resolveWikiImage, resolveMermaid, references, normalizedImageCache, nextIsoScopeId),
+          content: await renderMarkdownAsync(slide.body, resolveImage, resolveWikiImage, resolveMermaid, references, normalizedImageCache, nextIsoScopeId, slide.title),
           ...(renderedNotes ? { notes: renderedNotes } : {}),
         });
       }
