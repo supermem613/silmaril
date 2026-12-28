@@ -143,6 +143,27 @@ test('refits changed content and restores normal typography when content becomes
   }
 });
 
+test('fits a Markdown fence without a horizontal scrollbar at fractional zoom', async () => {
+  const example = [
+    '## Example: PR decision packet (synthetic)',
+    '- Risk and rollback: Reverting restores the identifier.',
+    '  If a consumer regresses, fix forward or escalate to the service owner and area reviewer.',
+  ].join('\n');
+  const { html } = await renderDeck(`## Review\n\n\`\`\`markdown\n${example}\n\`\`\``, 'fit.md');
+  const browser = await chromium.launch({ channel: 'msedge', headless: true, ignoreDefaultArgs: ['--hide-scrollbars'] });
+  try {
+    const page = await browser.newPage();
+    await page.setContent(`${html}<style>html { zoom: 1.25; }</style>`);
+    const block = await page.locator('.engineering-card[data-slide-fit] pre').evaluate((pre) => {
+      pre.scrollLeft = pre.scrollWidth;
+      return { text: pre.innerText.trimEnd(), scroll: pre.scrollLeft };
+    });
+    assert.deepEqual(block, { text: example, scroll: 0 });
+  } finally {
+    await browser.close();
+  }
+});
+
 test('fits wide code, tables, columns, and media across responsive layout changes', async () => {
   const image = '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="2000"><rect width="100" height="2000" fill="red"/></svg>';
   const bodies = [
