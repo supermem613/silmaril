@@ -428,10 +428,57 @@ Use `target: heading` immediately after `##` to replace the visible heading. Oth
   - `orbit` (crossing ellipses), `eclipse` (crescent and disk), `constellation` (linked stars).
   - `spectrum` (varying bars), `sunburst` (radial rays), `halftone` (graduated dots).
 - **Other styles:** `editorial` (default), `poster`, `folio` (compact heading), `plain` (tight bounds). These have fixed decoration.
-- **Colors:** Inherit the theme or override either `color: "#FFFFFF"` or `accent: "#FFB347"` (quoted six-digit hex). Fullscreen text uses the accent unless you set `color`. Silmaril owns the background.
+- **Inks:** Omit `color` and `accent` to follow the theme. Set either independently to a [named ink](../.github/skills/silmaril/references/INKS.md) or quoted six-digit hex, for example `color: obsidian` and `accent: "#FFB347"`. Silmaril owns the background.
+- **Texture:** Add `texture: watercolor` for a wash across the title and its artwork. Omit it for solid ink. See [Textures and placement](#textures-and-placement).
 - **Type:** `font: Fraunces` or `font: Space Grotesk`, `weight: 600`, `axes: { opsz: 72 }` (Fraunces), `fit: single` or `balance` (up to two lines). Set `kerning` or `ligatures` to `false` to disable them.
 
 HarfBuzz shapes the bundled fonts at render time. The HTML contains labeled SVG paths. A `Typeset error:` in the output identifies an invalid field or a missing glyph.
+
+#### Textures and placement
+
+`style` places the title. `ornament` draws a shape. `texture` varies the density of the ink inside those shapes without changing glyphs, line breaks or spacing. For example, `ornament: halftone` adds a field of dots beside the text. `texture: halftone` prints the existing shapes in dots.
+
+````markdown
+## Strata
+
+```typeset
+target: heading
+style: fullscreen
+texture: watercolor
+color: turquoise
+```
+
+## Solar wind
+
+```typeset
+target: heading
+style: title
+ornament: sunburst
+color: obsidian
+accent: vermilion
+texture:
+  kind: engraving
+  apply: ornament
+  scale: 1.4
+```
+````
+
+`texture: watercolor` is short for `texture: { kind: watercolor, apply: both, scale: 1 }`.
+
+| Field | Choice |
+| --- | --- |
+| `kind` | Required in a mapping. Choose one [texture by effect](../.github/skills/silmaril/references/TEXTURES.md). `flat-color` is the same as omitting `texture`, regardless of placement or scale. |
+| `apply` | `title` covers the main text, including both lines. `ornament` covers only the artwork and needs a visible ornament or fixed decoration. `both` (default) covers what is present. Numbers and subtitles stay solid. |
+| `scale` | Number from `0.6` (fine) to `2` (coarse), default `1`. Changes mark size, not type size. |
+
+| Effect | Texture names |
+| --- | --- |
+| Ink and paper | `watercolor`, `chalk`, `grain`, `cut-paper`, `flat-color` |
+| Print | `crosshatch`, `linocut`, `engraving`, `pointillism`, `halftone` |
+| Structure | `mosaic`, `knit`, `low-poly`, `wireframe`, `contours` |
+| Graphic and digital | `line-art`, `cel-shading`, `dither`, `pixel`, `ascii` |
+
+**Color roles:** `color` sets the main ink. `accent` sets slide ornaments, numbers and the second line of `title`, `editorial`, `poster` and `plain`. `fullscreen` uses `accent` for the text unless you set `color`. A texture never selects a color. It reveals the background through the ink. Use dark inks on light slides and light inks on dark slides, or keep theme colors for both. Check the overview: if small letters fade, use solid text and texture the ornament instead.
 
 ### Inline SVG, theme-aware SVG, charts, callouts, and math
 

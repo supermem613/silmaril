@@ -2,11 +2,28 @@ import { parse } from "yaml";
 import { z } from "zod";
 import { defaults, documentArt, ornaments, slideArt } from "./ornaments.js";
 import { type Box, outlines, place, typeface } from "./shaping.js";
+import { textureMask, textures } from "./textures.js";
 
 const text = z.string().trim().min(1).transform(value => value.replace(/\s+/gu, " ").normalize("NFC"))
   .refine(value => !/\p{Cc}/u.test(value), "Remove control characters.");
-const paintHint = 'Use a quoted hex color, for example "#FFB347".';
-const paint = z.string({ invalid_type_error: paintHint }).regex(/^#[\da-f]{6}$/i, paintHint);
+const inks = {
+  galena: "#374254", sodalite: "#3649A0", turquoise: "#007E80", opal: "#37397D",
+  garnet: "#8B233F", jade: "#147761", citrine: "#D3990D", lapis: "#284BB6",
+  tanzanite: "#5E54AD", carnelian: "#B75A3D", graphite: "#262623", malachite: "#08765B",
+  obsidian: "#201D29", azurite: "#2574B9", ochre: "#C67C12", serpentine: "#337962",
+  amethyst: "#7450B4", rhodonite: "#D33969", cinnabar: "#D54826", jasper: "#A43A26",
+  carbon: "#252931", indigo: "#304D9E", teal: "#007E80", vermilion: "#CB4425", plum: "#86395F",
+};
+const paintHint = 'Use a named ink such as jade or a quoted hex color such as "#FFB347".';
+const paint = z.string({ invalid_type_error: paintHint })
+  .transform(value => Object.hasOwn(inks, value) ? inks[value as keyof typeof inks] : value)
+  .pipe(z.string().regex(/^#[\da-f]{6}$/i, paintHint));
+const texture = z.preprocess(value => typeof value === "string" ? { kind: value } : value, z.object({
+  kind: z.enum(textures),
+  apply: z.enum(["title", "ornament", "both"]).default("both"),
+  // The original 1200 x 675 proofs cover 60% through 200% mark size.
+  scale: z.number().finite().min(.6).max(2).default(1),
+}).strict());
 const schema = z.object({
   style: z.enum(["title", "section", "subsection", "fullscreen", "editorial", "poster", "folio", "plain"]).default("editorial"),
   target: z.literal("heading").optional(),
@@ -14,6 +31,7 @@ const schema = z.object({
   subtitle: text.optional(),
   number: z.union([text, z.number().finite().transform(String)]).optional(),
   ornament: z.enum(ornaments).optional(),
+  texture: texture.optional(),
   color: paint.optional(),
   accent: paint.optional(),
   font: z.enum(["Fraunces", "Space Grotesk"]).optional(),
@@ -41,7 +59,7 @@ function isSlide(style: Style): style is keyof typeof defaults {
   return Object.hasOwn(defaults, style);
 }
 
-export function typeset(source: string, heading?: string) {
+export function typeset(source: string, heading?: string, nextScope?: () => string) {
   const result = schema.safeParse(parse(source, { maxAliasCount: 0 }));
   if (!result.success) {
     const issue = result.error.issues[0];
@@ -83,28 +101,49 @@ export function typeset(source: string, heading?: string) {
     row.accent = (style === "fullscreen" && spec.color === undefined)
       || (index > 0 && ["title", "editorial", "poster", "plain"].includes(style));
   }
+  const ink = spec.color ?? "currentColor", accent = spec.accent ?? "var(--accent, currentColor)";
+  let caption = "";
   if (subtitle) {
     const sub = { x: 80, y: last.y + last.height + subtitleGap, width: 690, height: subtitleHeight, em: 32, alignTop: true };
-    rows.push(...place(subtitle, sub, typeface("Space Grotesk", { weight: 450, kerning: spec.kerning, ligatures: spec.ligatures })));
+    const subFace = typeface("Space Grotesk", { weight: 450, kerning: spec.kerning, ligatures: spec.ligatures });
+    caption = outlines(place(subtitle, sub, subFace), ink, accent);
   }
+  let prefix = "", numberWidth = 0;
   if (number) {
     const numberBox = style === "section"
       ? { x: 82, y: 155, width: 285, height: 311, em: 310 }
       : { x: 84, y: 160, width: 154, height: 56, em: 48 };
     const [label] = place(number, numberBox, face);
     label.accent = true;
-    rows.unshift(label);
+    prefix = outlines([label], ink, accent);
+    numberWidth = label.ink.width;
   }
 
   const width = style === "plain" ? Math.ceil(Math.max(...rows.map(row => row.ink.width)) + 2 * box.x) : 1200;
   const height = style === "plain" ? Math.ceil(last.y + last.height + box.y) : style === "folio" ? 212 : 675;
-  const ink = spec.color ?? "currentColor", accent = spec.accent ?? "var(--accent, currentColor)";
-  const art = isSlide(style)
-    ? slideArt(style, spec.ornament ?? defaults[style], accent, rows[0].ink.y, number ? rows[0].ink.width : 0)
+  let art = isSlide(style)
+    ? slideArt(style, spec.ornament ?? defaults[style], accent, rows[0].ink.y, numberWidth)
     : documentArt(style, ink, accent);
+  const finish = spec.texture;
+  let defs = "";
+  let lettering = outlines(rows, ink, accent);
+  if (finish && finish.kind !== "flat-color") {
+    if (finish.apply === "ornament" && !art) {
+      throw new Error("texture.apply: Choose a visible ornament or apply the texture to the title.");
+    }
+    const id = `typeset-${nextScope?.() ?? "single"}`;
+    defs = textureMask(id, finish.kind, finish.scale, width, height);
+    const mask = (content: string) => `<g mask="url(#${id})">${content}</g>`;
+    if (finish.apply !== "title" && art) {
+      art = mask(art);
+    }
+    if (finish.apply !== "ornament") {
+      lettering = mask(lettering);
+    }
+  }
   const label = [number, title, subtitle].filter(Boolean).join(" - ")
     .replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="${label}">`
-    + `<title>${label}</title>${art}${outlines(rows, ink, accent)}</svg>`;
+    + `<title>${label}</title>${defs}${art}${prefix}${lettering}${caption}</svg>`;
   return { svg, style, slide: isSlide(style), fromHeading: spec.target === "heading" };
 }

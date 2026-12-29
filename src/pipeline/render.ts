@@ -27,7 +27,7 @@ interface RenderEnv {
   resolveWikiImage?: (source: string) => string;
   resolveMermaid?: (source: string) => string;
   normalizedImageCache?: Map<string, string | null>;
-  nextIsoScopeId?: () => string;
+  nextSvgScopeId?: () => string;
   linkCloseStack?: string[];
 }
 
@@ -345,7 +345,7 @@ function createSharedMarkdownRenderer(): MarkdownIt {
       try {
         const heading = index === 0 ? (env as RenderEnv).slideHeading
           : tokens[index - 1]?.type === "heading_close" && tokens[index - 1].tag === "h2" ? tokens[index - 2].content : undefined;
-        const { svg, style, slide, fromHeading } = typeset(content, heading);
+        const { svg, style, slide, fromHeading } = typeset(content, heading, (env as RenderEnv | undefined)?.nextSvgScopeId);
         return `<figure class="silmaril-typeset" data-typeset="${style}"${slide ? " data-typeset-slide" : ""}${fromHeading ? " data-typeset-heading" : ""}>${svg}</figure>\n`;
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
@@ -353,8 +353,7 @@ function createSharedMarkdownRenderer(): MarkdownIt {
       }
     }
     if (lowerLang === "iso" || lowerLang === "isometric") {
-      const nextIsoScopeId = (env as RenderEnv | undefined)?.nextIsoScopeId;
-      return renderIsoBlock(content, nextIsoScopeId ? nextIsoScopeId() : undefined);
+      return renderIsoBlock(content, (env as RenderEnv | undefined)?.nextSvgScopeId?.());
     }
     if (lowerLang === "math" || lowerLang === "latex" || lowerLang === "tex") {
       return renderMathBlock(content);
@@ -598,7 +597,7 @@ interface RenderHooks {
   readonly resolveWikiImage?: (source: string) => string;
   readonly resolveMermaid?: (source: string) => string;
   readonly normalizedImageCache?: Map<string, string | null>;
-  readonly nextIsoScopeId?: () => string;
+  readonly nextSvgScopeId?: () => string;
 }
 
 function hasMarkdownReferences(references?: MarkdownReferences): references is MarkdownReferences {
@@ -711,7 +710,7 @@ export function renderMarkdown(
     localIsoSeq += 1;
     return `b${localIsoSeq}`;
   });
-  const hooks: RenderHooks = { resolveImage, resolveWikiImage, normalizedImageCache, nextIsoScopeId: scopeGenerator };
+  const hooks: RenderHooks = { resolveImage, resolveWikiImage, normalizedImageCache, nextSvgScopeId: scopeGenerator };
   return renderSegments(parseSegments(markdown, SHARED_MARKDOWN_RENDERER, hooks, references, undefined, slideHeading), SHARED_MARKDOWN_RENDERER);
 }
 
@@ -734,7 +733,7 @@ export async function renderMarkdownAsync(
   const hooks: RenderHooks = {
     resolveWikiImage,
     normalizedImageCache,
-    nextIsoScopeId: scopeGenerator,
+    nextSvgScopeId: scopeGenerator,
     resolveMermaid: (source) => {
       const index = mermaidSources.length;
       mermaidSources.push(source);
