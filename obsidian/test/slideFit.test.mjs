@@ -9,6 +9,46 @@ const { renderDeck } = await import('../.build/renderAdapter.mjs');
 const paragraph = 'Traffic moves through the gateway, API, queue, and worker. '.repeat(4);
 const denseBody = Array.from({ length: 18 }, () => paragraph).join('\n\n');
 
+test('tables paint a rounded border at all four corners in slides and documents', async () => {
+  const browser = await chromium.launch({ channel: 'msedge', headless: true });
+  try {
+    const page = await browser.newPage();
+    const table = '## Results\n\n| A | B |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |';
+    const corners = {};
+    for (const [mode, markdown] of [
+      ['slide', table],
+      ['document', `# Report\n\n:::silmaril document\n:::\n\n${table}`],
+    ]) {
+      const { html } = await renderDeck(markdown, 'tables.md');
+      await page.emulateMedia({ media: mode === 'slide' ? 'print' : 'screen' });
+      await page.setContent(html);
+      // Isolate the outline from the header fill and text.
+      await page.addStyleTag({ content: 'table { --border: red; }' });
+      const grid = page.locator('table');
+      const png = await grid.screenshot();
+      corners[mode] = await grid.evaluate(async (element, data) => {
+        const image = new Image();
+        image.src = `data:image/png;base64,${data}`;
+        await image.decode();
+        const { width, height } = image;
+        const ctx = new OffscreenCanvas(width, height).getContext('2d');
+        ctx.drawImage(image, 0, 0);
+        const radius = parseFloat(getComputedStyle(element).borderRadius);
+        return [0, width - 1].flatMap(x => [0, height - 1].map(y => {
+          for (let i = 0; i < radius; i++) {
+            const [r, g, b] = ctx.getImageData(Math.abs(x - i), Math.abs(y - i), 1, 1).data;
+            if (r > g && r > b) return i > 0;
+          }
+          return false;
+        }));
+      }, png.toString('base64'));
+    }
+    assert.deepEqual(corners, { slide: [true, true, true, true], document: [true, true, true, true] });
+  } finally {
+    await browser.close();
+  }
+});
+
 test('typeset preview uses bundled outlines and follows the slide theme without a second title', async () => {
   const { html } = await renderDeck([
     '## Sound', '```typeset', 'style: title', 'target: heading', 'ornament: guilloche', '```',

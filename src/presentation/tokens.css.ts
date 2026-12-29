@@ -683,16 +683,26 @@ export const engineeringTokensCss = `
     outline: none;
   }
 
-  .engineering-card table {
+  .engineering-card__content table {
     width: 100%;
-    border-collapse: collapse;
+    border-collapse: separate;
+    border-spacing: 0;
+    border: 1px solid var(--border);
     overflow: hidden;
     border-radius: 0.75rem;
   }
 
+  .engineering-card__content tr > * + * {
+    border-left: 1px solid var(--border);
+  }
+
+  .engineering-card__content tr + tr > *,
+  .engineering-card__content thead + tbody > tr:first-child > * {
+    border-top: 1px solid var(--border);
+  }
+
   .engineering-card th,
   .engineering-card td {
-    border: 1px solid var(--border);
     padding: calc(0.7rem * var(--slide-fit, 1)) calc(0.8rem * var(--slide-fit, 1));
     text-align: left;
   }

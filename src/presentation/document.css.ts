@@ -155,18 +155,13 @@ export const engineeringDocumentCss = `
   }
 
   .engineering-document__section table {
-    width: 100%;
     margin: 0.75rem 0;
     table-layout: auto;
-    border-collapse: collapse;
-    overflow: hidden;
-    border-radius: 0.75rem;
   }
 
   .engineering-document__section th,
   .engineering-document__section td {
     padding: 0.55rem 0.65rem;
-    border: 1px solid var(--border);
     text-align: left;
     vertical-align: top;
   }

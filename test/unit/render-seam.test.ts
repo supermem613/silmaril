@@ -44,7 +44,7 @@ describe("render export surface", () => {
       );
       assert.match(
         result.html,
-        /\.engineering-document__section\s+table\s*\{[^}]*width:\s*100%;/,
+        /\.engineering-card__content\s+table\s*\{[^}]*width:\s*100%;[^}]*border-spacing:\s*0;/,
       );
       assert.match(
         result.html,
@@ -68,7 +68,7 @@ describe("render export surface", () => {
       );
       assert.match(
         result.html,
-        /\.engineering-document__section\s+table\s*\{[^}]*table-layout:\s*auto;[^}]*border-collapse:\s*collapse;/,
+        /\.engineering-document__section\s+table\s*\{[^}]*table-layout:\s*auto;/,
       );
       assert.doesNotMatch(result.html, /<div id="impress"/);
       assert.doesNotMatch(result.html, /window\.impress/);
